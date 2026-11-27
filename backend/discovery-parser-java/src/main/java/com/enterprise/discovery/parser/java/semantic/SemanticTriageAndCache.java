@@ -1,0 +1,379 @@
+package com.enterprise.discovery.parser.java.semantic;
+
+import com.enterprise.discovery.common.checkpoint.Sha256;
+import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
+import com.github.javaparser.ast.body.MethodDeclaration;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.TreeMap;
+
+public final class SemanticTriageAndCache {
+    private final SemanticExtractionConfig config;
+    private final HttpClient httpClient;
+    private int consecutiveFailures;
+    private Instant circuitOpenUntil = Instant.EPOCH;
+
+    public SemanticTriageAndCache(SemanticExtractionConfig config) {
+        this.config = config;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(config.timeout())
+                .build();
+    }
+
+    public SemanticExtractionSummary extract(Path sourceRoot, Path outputDirectory) throws Exception {
+        return extract(sourceRoot, outputDirectory, SemanticExtractionScope.all());
+    }
+
+    public SemanticExtractionSummary extract(
+            Path sourceRoot, Path outputDirectory,
+            SemanticExtractionScope scope) throws Exception {
+        Files.createDirectories(outputDirectory);
+        validateNode();
+        Path cachePath = outputDirectory.resolve("semantic-response-cache.jsonl");
+        Map<String, String> cache = readCache(cachePath);
+        TriageResult triage = triage(sourceRoot);
+        List<SemanticCandidateArtifact> selected = triage.candidates().stream()
+                .filter(scope::matches)
+                .skip(scope.offset())
+                .limit(scope.limit())
+                .toList();
+        Path findingsPath = outputDirectory.resolve(scope.fileName());
+        if (selected.isEmpty()) {
+            return new SemanticExtractionSummary(
+                    0, triage.excluded(), 0, 0, 0, 0, 0);
+        }
+
+        long cacheHits = 0;
+        long inferenceCalls = 0;
+        long failures = 0;
+        long circuitOpen = 0;
+        long payloadBytes = 0;
+
+        try (BufferedWriter findingsWriter = Files.newBufferedWriter(findingsPath,
+                StandardCharsets.UTF_8, StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING);
+             BufferedWriter cacheWriter = Files.newBufferedWriter(cachePath,
+                     StandardCharsets.UTF_8, StandardOpenOption.CREATE,
+                     StandardOpenOption.APPEND)) {
+            for (SemanticCandidateArtifact candidate : selected) {
+                String prompt = buildPrompt(candidate);
+                if (prompt.length() > config.maxPayloadCharacters()) {
+                    prompt = prompt.substring(0, config.maxPayloadCharacters());
+                }
+                payloadBytes += prompt.getBytes(StandardCharsets.UTF_8).length;
+                String promptKey = Sha256.hash(prompt + "\n" + config.modelName());
+                String response = cache.get(promptKey);
+                if (response != null) {
+                    cacheHits++;
+                } else {
+                    if (Instant.now().isBefore(circuitOpenUntil)) {
+                        circuitOpen++;
+                        continue;
+                    }
+                    inferenceCalls++;
+                    try {
+                        response = callNode(prompt);
+                        consecutiveFailures = 0;
+                        if (!response.isBlank()) {
+                            cache.put(promptKey, response);
+                            cacheWriter.write("{\"promptKey\":\"" + escape(promptKey)
+                                    + "\",\"modelName\":\"" + escape(config.modelName())
+                                    + "\",\"response\":\"" + escape(response)
+                                    + "\",\"status\":\"SUCCEEDED\",\"timestamp\":\""
+                                    + escape(Instant.now().toString()) + "\"}");
+                            cacheWriter.newLine();
+                        }
+                    } catch (Exception exception) {
+                        failures++;
+                        consecutiveFailures++;
+                        if (consecutiveFailures >= config.circuitFailureThreshold()) {
+                            circuitOpenUntil = Instant.now().plus(config.circuitOpenDuration());
+                        }
+                        response = "";
+                    }
+                }
+                SemanticFindingArtifact finding = new SemanticFindingArtifact(
+                        promptKey, config.modelName(), candidate.sourceFile(),
+                        candidate.declaringType(), candidate.methodName(), candidate.line(),
+                        candidate.triageReason(),
+                        response == null || response.isBlank() ? "FAILED" : "SUCCEEDED",
+                        response == null ? "" : response, Instant.now().toString());
+                findingsWriter.write(toFindingJson(finding));
+                findingsWriter.newLine();
+            }
+        }
+        if (inferenceCalls > 0 && cacheHits == 0 && failures >= inferenceCalls) {
+            throw new IOException(
+                    "AI Node is unreachable or rejected every request: "
+                            + config.aiNodeUrl()
+                            + " (" + failures + " failed inference calls)");
+        }
+        return new SemanticExtractionSummary(selected.size(),
+                triage.excluded(), cacheHits, inferenceCalls, failures,
+                circuitOpen, payloadBytes);
+    }
+
+    public List<SemanticCandidateSummary> candidates(
+            Path sourceRoot, SemanticExtractionScope scope) throws IOException {
+        return triage(sourceRoot).candidates().stream()
+                .filter(scope::matches)
+                .skip(scope.offset())
+                .limit(scope.limit())
+                .map(SemanticCandidateSummary::from)
+                .toList();
+    }
+
+    public List<SemanticDomainSummary> domains(Path sourceRoot) throws IOException {
+        Map<String, List<SemanticCandidateArtifact>> grouped =
+                triage(sourceRoot).candidates().stream()
+                .collect(Collectors.groupingBy(candidate ->
+                        SemanticExtractionScope.domainFor(candidate.sourceFile())
+                                + "\0"
+                                + SemanticExtractionScope.moduleFor(candidate.sourceFile()),
+                        TreeMap::new, Collectors.toList()));
+        List<SemanticDomainSummary> result = new ArrayList<>();
+        for (Map.Entry<String, List<SemanticCandidateArtifact>> entry
+                : grouped.entrySet()) {
+            String[] key = entry.getKey().split("\0", -1);
+            List<String> packages = entry.getValue().stream()
+                    .map(candidate -> packageName(candidate.declaringType()))
+                    .filter(packageName -> !packageName.isBlank())
+                    .distinct()
+                    .sorted()
+                    .toList();
+            Map<String, Long> reasons = entry.getValue().stream()
+                    .collect(Collectors.groupingBy(
+                            SemanticCandidateArtifact::triageReason,
+                            TreeMap::new, Collectors.counting()));
+            result.add(new SemanticDomainSummary(
+                    key[0], key[1], entry.getValue().size(), reasons, packages));
+        }
+        return result;
+    }
+
+    private static String packageName(String type) {
+        int separator = type.lastIndexOf('.');
+        return separator < 0 ? "" : type.substring(0, separator);
+    }
+
+    private TriageResult triage(Path sourceRoot) throws IOException {
+        List<SemanticCandidateArtifact> candidates = new ArrayList<>();
+        long excluded = 0;
+        if (!Files.isDirectory(sourceRoot)) {
+            throw new IllegalArgumentException("Source root is not a directory");
+        }
+        try (var walk = Files.walk(sourceRoot)) {
+            for (Path source : (Iterable<Path>) walk.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".java"))
+                    .filter(path -> !isExcluded(sourceRoot, path))::iterator) {
+                CompilationUnit unit = StaticJavaParser.parse(source);
+                String relative = sourceRoot.relativize(source).toString().replace('\\', '/');
+                for (ClassOrInterfaceDeclaration type : unit.findAll(ClassOrInterfaceDeclaration.class)) {
+                    String declaringType = type.getFullyQualifiedName().orElse(type.getNameAsString());
+                    for (MethodDeclaration method : type.getMethods()) {
+                        String name = method.getNameAsString();
+                        long complexity = mccabe(method);
+                        String sourceText = method.toString();
+                        boolean dbAccess = sourceText.matches(
+                                "(?is).*\\b(Statement|PreparedStatement|CallableStatement|executeQuery|executeUpdate|execute|CALL|SELECT|INSERT|UPDATE|DELETE|MERGE)\\b.*");
+                        boolean boilerplate = isBoilerplate(name);
+                        boolean dtoOnly = declaringType.toLowerCase(Locale.ROOT).contains("dto")
+                                || declaringType.toLowerCase(Locale.ROOT).endsWith("bean");
+                        boolean loggingOnly = sourceText.matches(
+                                "(?is).*\\b(LOG|LOGGER|log)\\.(debug|info|warn|error|trace).*");
+                        if (boilerplate || dtoOnly || loggingOnly) {
+                            excluded++;
+                            continue;
+                        }
+                        if (complexity <= 2 && !dbAccess
+                                && method.getAnnotations().isEmpty()) {
+                            excluded++;
+                            continue;
+                        }
+                        String reason = dbAccess ? "DB_ACCESS"
+                                : complexity > 2 ? "COMPLEXITY" : "ANNOTATED_BUSINESS";
+                        candidates.add(new SemanticCandidateArtifact(
+                                relative, declaringType, name,
+                                method.getDeclarationAsString(false, false, true),
+                                method.getBegin().map(position -> position.line).orElse(0),
+                                complexity,
+                                method.getAnnotations().stream()
+                                        .map(annotation -> annotation.getNameAsString()).toList(),
+                                bound(sourceText), reason));
+                    }
+                }
+            }
+        }
+        return new TriageResult(candidates, excluded);
+    }
+
+    private static boolean isBoilerplate(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.startsWith("get") || lower.startsWith("set")
+                || lower.startsWith("is") || lower.equals("tostring")
+                || lower.equals("equals") || lower.equals("hashcode");
+    }
+
+    private static long mccabe(MethodDeclaration method) {
+        long complexity = 1;
+        complexity += method.findAll(com.github.javaparser.ast.stmt.IfStmt.class).size();
+        complexity += method.findAll(com.github.javaparser.ast.stmt.ForStmt.class).size();
+        complexity += method.findAll(com.github.javaparser.ast.stmt.ForEachStmt.class).size();
+        complexity += method.findAll(com.github.javaparser.ast.stmt.WhileStmt.class).size();
+        complexity += method.findAll(com.github.javaparser.ast.stmt.SwitchEntry.class).size();
+        complexity += method.findAll(com.github.javaparser.ast.stmt.CatchClause.class).size();
+        complexity += method.findAll(com.github.javaparser.ast.expr.ConditionalExpr.class).size();
+        return complexity;
+    }
+
+    private static boolean isExcluded(Path root, Path path) {
+        for (Path segment : root.relativize(path)) {
+            String name = segment.toString();
+            if (name.equals("target") || name.equals("build")
+                    || name.equals("node_modules") || name.equals(".git")) return true;
+        }
+        return false;
+    }
+
+    private static String bound(String source) {
+        return source.length() <= 6000 ? source : source.substring(0, 6000);
+    }
+
+    private String buildPrompt(SemanticCandidateArtifact candidate) {
+        return "Extract evidence-grounded business rules, formulas, validations, "
+                + "authorization constraints and outcomes. "
+                + "Do not invent technology concepts. "
+                + "SOURCE_FILE=" + candidate.sourceFile()
+                + " DECLARING_TYPE=" + candidate.declaringType()
+                + " METHOD=" + candidate.signature()
+                + " LINE=" + candidate.line()
+                + " TRIAGE=" + candidate.triageReason()
+                + "\nSOURCE:\n" + candidate.excerpt();
+    }
+
+    private String callNode(String prompt) throws Exception {
+        int attempt = 0;
+        while (true) {
+            attempt++;
+            HttpRequest request = HttpRequest.newBuilder(
+                            URI.create(config.aiNodeUrl().replaceAll("/+$", "") + "/api/generate"))
+                    .timeout(config.timeout())
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            "{\"model\":\"" + escape(config.modelName())
+                                    + "\",\"prompt\":\"" + escape(prompt)
+                                    + "\",\"stream\":false}",
+                            StandardCharsets.UTF_8))
+                    .build();
+            try {
+                HttpResponse<String> response =
+                        httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                    Matcher matcher = Pattern.compile("\"response\":\"(.*?)\"")
+                            .matcher(response.body());
+                    return matcher.find()
+                            ? matcher.group(1).replace("\\\"", "\"").replace("\\n", "\n")
+                            : response.body();
+                }
+            } catch (IOException | InterruptedException exception) {
+                if (attempt >= config.maxAttempts()) throw exception;
+            }
+            if (attempt >= config.maxAttempts()) {
+                throw new IOException("AI Node request failed after " + attempt + " attempts");
+            }
+            Thread.sleep(Math.min(1000L * (1L << (attempt - 1)), 30000L));
+        }
+    }
+
+    private void validateNode() throws IOException, InterruptedException {
+        URI endpoint = URI.create(
+                config.aiNodeUrl().replaceAll("/+$", "") + "/api/tags");
+        HttpRequest request = HttpRequest.newBuilder(endpoint)
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build();
+        HttpClient validationClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+        HttpResponse<String> response;
+        try {
+            response = validationClient.send(
+                    request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException exception) {
+            throw new IOException("Unable to connect to AI Node at "
+                    + config.aiNodeUrl(), exception);
+        }
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IOException("AI Node validation returned HTTP "
+                    + response.statusCode() + " from " + endpoint);
+        }
+        String body = response.body();
+        if (!body.contains(config.modelName())) {
+            throw new IOException("AI model '" + config.modelName()
+                    + "' is not available at " + config.aiNodeUrl()
+                    + ". Install it with: ollama pull " + config.modelName());
+        }
+    }
+
+    private Map<String, String> readCache(Path cachePath) throws IOException {
+        Map<String, String> cacheEntries = new LinkedHashMap<>();
+        if (!Files.exists(cachePath)) return cacheEntries;
+        try (BufferedReader reader = Files.newBufferedReader(cachePath, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                Matcher key = Pattern.compile("\"promptKey\":\"([^\"]+)\"").matcher(line);
+                Matcher response = Pattern.compile("\"response\":\"([^\"]+)\"").matcher(line);
+                if (key.find() && response.find()) {
+                    cacheEntries.put(key.group(1),
+                            response.group(1).replace("\\\"", "\"").replace("\\n", "\n"));
+                }
+            }
+        }
+        return cacheEntries;
+    }
+
+    private static String toFindingJson(SemanticFindingArtifact finding) {
+        return "{\"kind\":\"SEMANTIC_FINDING\",\"promptKey\":\"" + escape(finding.promptKey())
+                + "\",\"modelName\":\"" + escape(finding.modelName())
+                + "\",\"sourceFile\":\"" + escape(finding.sourceFile())
+                + "\",\"declaringType\":\"" + escape(finding.declaringType())
+                + "\",\"methodName\":\"" + escape(finding.methodName())
+                + "\",\"line\":" + finding.line()
+                + ",\"triageReason\":\"" + escape(finding.triageReason())
+                + ",\"status\":\"" + escape(finding.status())
+                + "\",\"response\":\"" + escape(finding.responseJson())
+                + "\",\"timestamp\":\"" + escape(finding.timestamp()) + "\"}";
+    }
+
+    private static String escape(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+
+    private record TriageResult(List<SemanticCandidateArtifact> candidates,
+                                long excluded) {
+    }
+}

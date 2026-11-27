@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.4.1</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.enterprise.discovery</groupId>
+    <artifactId>legacy-discovery-backend</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>discovery-common</module>
+        <module>discovery-pipeline-core</module>
+        <module>discovery-parser-java</module>
+        <module>discovery-parser-frameworks</module>
+        <module>discovery-parser-db2</module>
+        <module>discovery-graph-engine</module>
+        <module>discovery-ai-orchestrator</module>
+        <module>discovery-doc-generator</module>
+        <module>discovery-rag-engine</module>
+        <module>discovery-api</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-common</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-pipeline-core</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-parser-java</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-parser-frameworks</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-parser-db2</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-graph-engine</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-ai-orchestrator</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-doc-generator</artifactId><version>${project.version}</version></dependency>
+            <dependency><groupId>com.enterprise.discovery</groupId><artifactId>discovery-rag-engine</artifactId><version>${project.version}</version></dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>

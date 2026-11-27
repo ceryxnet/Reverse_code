@@ -1,0 +1,23 @@
+# Copilot Repository Instructions
+
+- Treat this repository as an enterprise, offline-first Java legacy discovery platform.
+- Use Java 21 language and APIs; set `<maven.compiler.release>21</maven.compiler.release>`.
+- Use Spring Boot 3 for the Node 1 orchestrator and REST API. Prefer constructor injection and immutable configuration records.
+- Organize code in Maven modules; keep pipeline orchestration independent from parser implementations.
+- Preserve Java 6 source compatibility when implementing legacy source parsing. Never infer Java 6 semantics from Java 21 compilation alone.
+- IBM DB2 support is mandatory: account for DB2 SQL PL, catalog views (`SYSCAT.*`), `WITH UR`, `FETCH FIRST N ROWS ONLY`, `MERGE`, `VALUES`, and `CALL schema.proc(?)`.
+- Every pipeline must be idempotent and resumable using source/content SHA-256 keys and durable checkpoints.
+- Never load a 5M LOC corpus into memory at once. Stream files and JSONL, process in bounded batches, and direct bulk results to PostgreSQL or JSONL.
+- Configure parsing workers with `-Xmx10g`. Document and retain separate memory targets of approximately 8 GB PostgreSQL and 8 GB Neo4j.
+- Apply deterministic business-method triage before any AI call. Exclude getters/setters, DTO-only code, constants, and logging-only methods.
+- Send only bounded prompt payloads to the Node 2 AI/embedding endpoints. Use configured timeouts, exponential backoff retry, and a circuit breaker.
+- Cache every successful AI response by SHA-256 of `prompt + model name`; include model, prompt key, response, status, timestamps, and source trace.
+- Store technology-neutral business concepts and legacy evidence separately. AI output must not erase Java/DB2 traceability.
+- Chunks must preserve structural boundaries: never split a Java method or DB2 stored procedure/function.
+- RAG answers must return source citations: Java file and line, DB2 object, or business-rule identifier.
+- Write real unit/integration tests for every behavior; do not add TODO-only implementations or placeholder test assertions.
+- Run the smallest relevant Maven test target first, then affected module tests and the root build.
+- Use JSONL for large extraction artifacts and database bulk loading for PostgreSQL/Neo4j ingestion.
+- Never commit secrets or real LAN credentials. Use `.env.example`, environment variables, and explicit placeholders.
+- SQL, batch, HTTP, and graph operations must be bounded and observable through structured logs and pipeline metrics.
+- Before starting a new phase, complete and verify the prior phase; update `ROADMAP.md` and stop at phase checkpoints.

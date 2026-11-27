@@ -1,0 +1,118 @@
+package com.enterprise.discovery.api.rag;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+@RestController
+@RequestMapping("/api/pipeline")
+public class PipelineFactsController {
+    private final Path inputDirectory;
+
+    public PipelineFactsController(
+            @Value("${discovery.rag.input-directory:./rag-output}") String inputDirectory) {
+        this.inputDirectory = Path.of(inputDirectory);
+    }
+
+    @GetMapping("/facts")
+    public List<Map<String, Object>> facts(
+            @RequestParam(defaultValue = "") String kind,
+            @RequestParam(defaultValue = "100") int limit) throws IOException {
+        if (!Files.isDirectory(inputDirectory)) return List.of();
+        int boundedLimit = Math.max(1, Math.min(limit, 5_000));
+        List<Map<String, Object>> result = new ArrayList<>();
+        try (var paths = Files.walk(inputDirectory)) {
+            for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
+                    .filter(file -> file.getFileName().toString().endsWith(".jsonl"))::iterator) {
+                try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                    String line;
+                    while ((line = reader.readLine()) != null && result.size() < boundedLimit) {
+                        if (line.isBlank()) continue;
+                        if (!kind.isBlank() && !line.contains("\"kind\":\"" + kind + "\"")
+                                && !line.contains("\"objectKind\":\"" + kind + "\"")) continue;
+                        result.add(parseFact(line, path));
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    @GetMapping("/stats")
+    public Map<String, Object> stats() throws IOException {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        int files = 0;
+        if (Files.isDirectory(inputDirectory)) {
+            try (var paths = Files.walk(inputDirectory)) {
+                for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
+                        .filter(file -> file.getFileName().toString().endsWith(".jsonl"))::iterator) {
+                    files++;
+                    try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            String kind = stringField(line, "kind");
+                            if (kind.isBlank()) kind = stringField(line, "objectKind");
+                            if (!kind.isBlank()) counts.merge(kind, 1, Integer::sum);
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("jsonlFiles", files);
+        result.put("facts", counts);
+        return result;
+    }
+
+    private static Map<String, Object> parseFact(String line, Path path) {
+        Map<String, Object> fact = new LinkedHashMap<>();
+        fact.put("kind", firstField(line, "kind", "objectKind", "dddKind"));
+        fact.put("sourceFile", stringField(line, "sourceFile"));
+        fact.put("name", firstField(line, "name", "ejbName", "beanName",
+                "objectName", "path", "declaringMethod", "methodName",
+                "javaMethod",
+                "physicalObject"));
+        fact.put("table", firstField(line, "physicalObject", "table", "tableName"));
+        fact.put("operation", stringField(line, "operation"));
+        fact.put("sqlText", stringField(line, "sqlText"));
+        fact.put("strutsAction", stringField(line, "strutsAction"));
+        fact.put("actionType", stringField(line, "actionType"));
+        fact.put("ejbBean", stringField(line, "ejbBean"));
+        fact.put("springBean", stringField(line, "springBean"));
+        fact.put("daoMethod", stringField(line, "daoMethod"));
+        fact.put("physicalObject", stringField(line, "physicalObject"));
+        fact.put("transactionInfo", stringField(line, "transactionInfo"));
+        fact.put("artifact", path.toAbsolutePath().normalize().toString());
+        fact.put("raw", line);
+        return fact;
+    }
+
+    private static String firstField(String line, String... names) {
+        for (String name : names) {
+            String value = stringField(line, name);
+            if (!value.isBlank()) return value;
+        }
+        return "";
+    }
+
+    private static String stringField(String line, String name) {
+        Matcher matcher = Pattern.compile(
+                        "\"" + Pattern.quote(name) + "\":\"([^\"]*)\"")
+                .matcher(line);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+}

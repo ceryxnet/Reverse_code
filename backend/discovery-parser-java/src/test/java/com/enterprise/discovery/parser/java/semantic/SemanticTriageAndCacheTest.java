@@ -1,0 +1,104 @@
+package com.enterprise.discovery.parser.java.semantic;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+
+class SemanticTriageAndCacheTest {
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void rejectsMalformedAiNodeUrl() {
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> SemanticExtractionConfig.defaults("not-a-url"));
+        assertTrue(exception.getMessage().contains("http://"));
+    }
+
+    @Test
+    void rejectsUnavailableAiNodeBeforeWritingSuccessfulSummary() throws Exception {
+        Path root = tempDir.resolve("source");
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("Business.java"),
+                """
+                class Business {
+                    int validate(int value) {
+                        if (value < 0) return 0;
+                        if (value > 100) return 100;
+                        return value;
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(
+                new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/tags", exchange -> {
+            byte[] body = "{\"models\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            SemanticExtractionConfig config = new SemanticExtractionConfig(
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    "test-model", Duration.ofSeconds(2), 1, 12000,
+                    3, Duration.ofSeconds(1));
+
+            Exception exception = assertThrows(Exception.class,
+                    () -> new SemanticTriageAndCache(config)
+                            .extract(root, tempDir.resolve("output")));
+            assertTrue(exception.getMessage().contains("not available"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void scopesCandidatesToExactDomainModuleAndMethod() throws Exception {
+        Path root = tempDir.resolve("scoped-source");
+        Files.createDirectories(root.resolve("ACC/Module/src"));
+        Files.createDirectories(root.resolve("CASH/Module/src"));
+        Files.writeString(root.resolve("ACC/Module/src/Payment.java"),
+                """
+                package com.example.acc;
+                class Payment {
+                    int validate(int value) {
+                        if (value < 0) return 0;
+                        if (value > 100) return 100;
+                        return value;
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+        Files.writeString(root.resolve("CASH/Module/src/Cash.java"),
+                """
+                package com.example.cash;
+                class Cash {
+                    int calculate(int value) {
+                        if (value == 0) return 1;
+                        if (value < 0) return -value;
+                        return value * 2;
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+
+        SemanticTriageAndCache service = new SemanticTriageAndCache(
+                SemanticExtractionConfig.defaults("http://127.0.0.1"));
+        var selected = service.candidates(root, new SemanticExtractionScope(
+                "ACC", "ACC/Module/src", "", "", "", "validate", 0, 0, 50));
+
+        assertTrue(selected.size() == 1);
+        assertTrue(selected.getFirst().domain().equals("ACC"));
+        assertTrue(selected.getFirst().methodName().equals("validate"));
+        assertTrue(service.domains(root).size() == 2);
+    }
+}
