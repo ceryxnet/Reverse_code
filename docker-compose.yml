@@ -7,7 +7,7 @@ services:
     security_opt:
       - label=disable
     environment:
-      POSTGRES_JDBC_URL: jdbc:postgresql://host.docker.internal:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-legacy_discovery}
+      POSTGRES_JDBC_URL: ${POSTGRES_JDBC_URL:?Configurare POSTGRES_JDBC_URL nel file .env}
       POSTGRES_USER: ${POSTGRES_USER:-legacy}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
       NEO4J_URI: bolt://neo4j:7687
@@ -36,15 +36,15 @@ services:
     restart: unless-stopped
     environment:
       NEO4J_AUTH: "${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-change-me}"
-      NEO4J_server_memory_heap_initial__size: "2G"
-      NEO4J_server_memory_heap_max__size: "6G"
-      NEO4J_server_memory_pagecache_size: "2G"
+      NEO4J_server_memory_heap_initial__size: "1G"
+      NEO4J_server_memory_heap_max__size: "2G"
+      NEO4J_server_memory_pagecache_size: "1G"
     ports:
       - "7474:7474"
       - "7687:7687"
     volumes:
       - neo4j-data:/data
-    mem_limit: 8g
+    mem_limit: 4g
 
 volumes:
   neo4j-data:
