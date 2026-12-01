@@ -24,20 +24,22 @@ public class RagController {
     @PostMapping(value = "/query", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     public RagResponse query(@RequestBody RagQuery request) throws IOException {
-        return ragService.query(request.query(), request.limit());
+        return ragService.query(request.query(), request.limit(), request.offset());
     }
 
     @GetMapping(value = "/query", produces = MediaType.APPLICATION_JSON_VALUE)
     public RagResponse queryGet(@RequestParam("q") String query,
-                                @RequestParam(defaultValue = "5") int limit)
+                                @RequestParam(defaultValue = "5") int limit,
+                                @RequestParam(defaultValue = "0") int offset)
             throws IOException {
-        return ragService.query(query, limit);
+        return ragService.query(query, limit, offset);
     }
 
     @PostMapping(value = "/chat", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     public RagResponse chat(@RequestBody RagQuery request) throws IOException {
-        RagResponse evidence = ragService.query(request.query(), request.limit());
+        RagResponse evidence = ragService.query(
+                request.query(), request.limit(), request.offset());
         String answer = evidence.answer()
                 + (evidence.citations().isEmpty()
                 ? "" : "\nSources: " + evidence.citations().stream()
@@ -49,14 +51,16 @@ public class RagController {
                         + "]")
                 .distinct().toList());
         return new RagResponse(answer, evidence.citations(),
-                evidence.matchedFacts(), evidence.score());
+                evidence.matchedFacts(), evidence.score(),
+                evidence.total(), evidence.offset(), evidence.limit());
     }
 
     @PostMapping(value = "/chat/stream", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter chatStream(@RequestBody RagQuery request) throws IOException {
         SseEmitter emitter = new SseEmitter(300_000L);
-        RagResponse evidence = ragService.query(request.query(), request.limit());
+        RagResponse evidence = ragService.query(
+                request.query(), request.limit(), request.offset());
         try {
             emitter.send(SseEmitter.event().name("answer").data(evidence.answer()));
             emitter.send(SseEmitter.event().name("citations")

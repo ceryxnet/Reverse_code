@@ -49,4 +49,43 @@ class RagServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.query("   ", 5));
     }
+
+    @Test
+    void prioritizesDirectDatabaseEvidenceOverLongAgnosticFacts() throws Exception {
+        Files.writeString(tempDir.resolve("facts.jsonl"),
+                """
+                {"kind":"AGNOSTIC_CONCEPT","name":"End User","description":"ICSR1I02 appears inside a very long business evidence catalog repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat","evidenceRefs":["LegacySource.java"]}
+                {"kind":"DB2_QUERY","sourceFile":"OrderDao.java","declaringType":"com.example.OrderDao","declaringMethod":"load","line":42,"sqlText":"SELECT * FROM ICSR1I02","tables":["ICSR1I02"]}
+                """, StandardCharsets.UTF_8);
+        RagService service = new RagService(tempDir.toString());
+
+        RagResponse response = service.query("ICSR1I02", 2);
+
+        assertTrue(response.matchedFacts().getFirst().contains("DB2_QUERY"));
+        assertFalse(response.citations().isEmpty());
+        assertEquals("OrderDao.java",
+                response.citations().getFirst().sourceFile());
+    }
+
+    @Test
+    void paginatesAdditionalRagMatches() throws Exception {
+        StringBuilder facts = new StringBuilder();
+        for (int index = 0; index < 8; index++) {
+            facts.append("{\"kind\":\"DB2_QUERY\",\"sourceFile\":\"Query")
+                    .append(index).append(".java\",\"tables\":[\"ICSR1I02\"],")
+                    .append("\"declaringMethod\":\"query").append(index)
+                    .append("\",\"line\":").append(index + 1).append("}\n");
+        }
+        Files.writeString(tempDir.resolve("facts.jsonl"), facts,
+                StandardCharsets.UTF_8);
+        RagService service = new RagService(tempDir.toString());
+
+        RagResponse first = service.query("ICSR1I02", 5, 0);
+        RagResponse second = service.query("ICSR1I02", 5, 5);
+
+        assertEquals(8, first.total());
+        assertEquals(5, first.matchedFacts().size());
+        assertEquals(3, second.matchedFacts().size());
+        assertEquals(5, second.offset());
+    }
 }

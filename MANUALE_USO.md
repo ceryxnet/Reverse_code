@@ -721,6 +721,10 @@ Le risposte includono:
 - riferimenti a file e riga Java;
 - oggetti DB2 e identificativi di regola, quando presenti.
 
+La pagina RAG mostra inizialmente i primi 5 risultati. Il pulsante **Mostra
+altri** carica ulteriori gruppi da 5 mantenendo ranking, citazioni e score
+complessivo; il totale disponibile è indicato nel messaggio di ricerca.
+
 ---
 
 ## 10. Riesecuzione incrementale

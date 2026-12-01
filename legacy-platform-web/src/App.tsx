@@ -59,6 +59,9 @@ type RagResponse = {
   citations: RagCitation[]
   matchedFacts: string[]
   score: number
+  total: number
+  offset: number
+  limit: number
 }
 
 const navigation: Array<{ id: View; label: string }> = [
@@ -2644,27 +2647,86 @@ function RagChat() {
   const [query, setQuery] = useState('')
   const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([])
   const [citations, setCitations] = useState<RagCitation[]>([])
+  const [results, setResults] = useState<string[]>([])
+  const [score, setScore] = useState(0)
+  const [searching, setSearching] = useState(false)
+  const [searchMessage, setSearchMessage] = useState('')
+  const [lastRagQuery, setLastRagQuery] = useState('')
+  const [ragOffset, setRagOffset] = useState(0)
+  const [ragTotal, setRagTotal] = useState(0)
+  const [loadingMore, setLoadingMore] = useState(false)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!query.trim()) return
+    if (!query.trim() || searching) return
     const prompt = query.trim()
+    setSearching(true)
+    setSearchMessage(`Ricerca delle evidenze per “${prompt}”…`)
+    setLastRagQuery(prompt)
+    setRagOffset(0)
+    setCitations([])
+    setResults([])
+    setScore(0)
     setMessages((current) => [...current, { role: 'user', text: prompt }])
     setQuery('')
     try {
       const response = await fetch('/api/rag/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: prompt, limit: 5 })
+        body: JSON.stringify({ query: prompt, limit: 5, offset: 0 })
       })
       if (!response.ok) throw new Error(`RAG request failed: ${response.status}`)
       const result = await response.json() as RagResponse
       setMessages((current) => [...current, { role: 'assistant', text: result.answer }])
       setCitations(result.citations)
+      setResults(result.matchedFacts)
+      setScore(result.score)
+      setRagOffset(result.offset + result.matchedFacts.length)
+      setRagTotal(result.total)
+      setSearchMessage(result.matchedFacts.length > 0
+        ? `${result.matchedFacts.length} top evidenze mostrate su ${result.total}.`
+        : 'Nessuna evidenza trovata.')
     } catch (caught) {
       const text = caught instanceof Error ? caught.message : 'RAG unavailable'
       setMessages((current) => [...current, { role: 'assistant', text }])
       setCitations([])
+      setResults([])
+      setScore(0)
+      setSearchMessage('Ricerca non completata.')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  async function loadMoreResults() {
+    if (!lastRagQuery || searching || loadingMore || ragOffset >= ragTotal) return
+    setLoadingMore(true)
+    try {
+      const response = await fetch('/api/rag/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: lastRagQuery,
+          limit: 5,
+          offset: ragOffset
+        })
+      })
+      if (!response.ok) throw new Error(`RAG request failed: ${response.status}`)
+      const result = await response.json() as RagResponse
+      setResults((current) => [...current, ...result.matchedFacts])
+      setCitations((current) => [...current, ...result.citations])
+      setRagOffset(result.offset + result.matchedFacts.length)
+      setRagTotal(result.total)
+      setScore((current) => current + result.score)
+      setSearchMessage(
+        `${Math.min(ragOffset + result.matchedFacts.length, result.total)} evidenze mostrate su ${result.total}.`
+      )
+    } catch (caught) {
+      setSearchMessage(caught instanceof Error
+        ? caught.message
+        : 'Impossibile caricare altri risultati')
+    } finally {
+      setLoadingMore(false)
     }
   }
 
@@ -2681,13 +2743,51 @@ function RagChat() {
           {messages.length === 0 && <p className="empty">Ask about business rules, DB2 lineage or end-to-end flows.</p>}
         </div>
         <form className="chat-form" onSubmit={submit}>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ask about the legacy system..." />
-          <button type="submit">Ask</button>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Ask about the legacy system..."
+            disabled={searching}
+          />
+          <button type="submit" disabled={searching}>
+            {searching ? 'Ricerca…' : 'Ask'}
+          </button>
         </form>
       </div>
       <aside className="panel citations">
-        <p className="eyebrow">MANDATORY SOURCES</p>
-        <h2>Citations</h2>
+        <p className="eyebrow">SEARCH EVIDENCE</p>
+        <h2>{searching ? 'Ricerca in corso…' : `Risultati ${results.length > 0 ? `(${results.length})` : ''}`}</h2>
+        {searchMessage && (
+          <div className={`rag-search-status ${searching ? 'searching' : ''}`}>
+            {searching && <span className="rag-spinner" aria-hidden="true" />}
+            {searchMessage}
+          </div>
+        )}
+        {results.length > 0 && (
+          <div className="rag-results">
+            {results.map((fact, index) => (
+              <details key={index} open={index === 0}>
+                <summary>Match {index + 1}</summary>
+                <pre>{fact}</pre>
+              </details>
+            ))}
+            <small className="rag-score">Score: {score.toLocaleString()}</small>
+            {ragOffset < ragTotal && (
+              <button
+                className="rag-more-button"
+                type="button"
+                disabled={loadingMore || searching}
+                onClick={() => void loadMoreResults()}
+              >
+                {loadingMore
+                  ? 'Caricamento…'
+                  : `Mostra altri ${Math.min(5, ragTotal - ragOffset)} risultati`}
+              </button>
+            )}
+          </div>
+        )}
+        <p className="eyebrow citations-heading">MANDATORY SOURCES</p>
+        <h3>Citazioni</h3>
         {citations.map((citation, index) => (
           <article key={index}>
             {citation.sourceFile && <strong>{citation.sourceFile}</strong>}

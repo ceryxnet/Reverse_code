@@ -6,5 +6,8 @@ public record RagResponse(
         String answer,
         List<RagCitation> citations,
         List<String> matchedFacts,
-        double score) {
+        double score,
+        int total,
+        int offset,
+        int limit) {
 }
