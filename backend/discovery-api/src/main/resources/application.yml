@@ -10,6 +10,8 @@ spring:
     enabled: true
 
 discovery:
+  source:
+    repository: ${SOURCE_REPOSITORY:/input/legacy-app}
   worker:
     xmx: ${PARSER_XMX:10g}
     batch-size: ${PARSER_BATCH_SIZE:500}

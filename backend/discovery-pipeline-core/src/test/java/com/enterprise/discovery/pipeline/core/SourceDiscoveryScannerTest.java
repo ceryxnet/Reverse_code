@@ -60,6 +60,18 @@ class SourceDiscoveryScannerTest {
         assertEquals(SourceType.WAR, SourceDiscoveryScanner.classify(Path.of("web.war")));
         assertEquals(SourceType.JAR, SourceDiscoveryScanner.classify(Path.of("domain.jar")));
         assertEquals(SourceType.PROPERTIES, SourceDiscoveryScanner.classify(Path.of("application.properties")));
+        assertEquals(SourceType.REPORT_TEMPLATE,
+                SourceDiscoveryScanner.classify(Path.of("invoice.jrxml")));
+        assertEquals(SourceType.REPORT_COMPILED,
+                SourceDiscoveryScanner.classify(Path.of("invoice.jasper")));
+        assertEquals(SourceType.WEB_ASSET,
+                SourceDiscoveryScanner.classify(Path.of("app.js")));
+        assertEquals(SourceType.IMAGE,
+                SourceDiscoveryScanner.classify(Path.of("logo.png")));
+        assertEquals(SourceType.DOCUMENT,
+                SourceDiscoveryScanner.classify(Path.of("spec.docx")));
+        assertEquals(SourceType.FONT,
+                SourceDiscoveryScanner.classify(Path.of("font.ttf")));
     }
 
     @Test
@@ -127,5 +139,22 @@ class SourceDiscoveryScannerTest {
         assertEquals(2, summary.totalLines());
         assertEquals(1, summary.codeLines());
         assertEquals(1, summary.commentLines());
+    }
+
+    @Test
+    void inventoriesFilesWithUnknownExtensions() throws Exception {
+        Path root = tempDir.resolve("all-files");
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("report.jrxml"), "<jasperReport/>",
+                StandardCharsets.UTF_8);
+        Files.write(root.resolve("diagram.png"), new byte[] {1, 2, 3});
+        Files.writeString(root.resolve("notes.txt"), "legacy notes",
+                StandardCharsets.UTF_8);
+
+        SourceDiscoverySummary summary = new SourceDiscoveryScanner(
+                dataSource, new ObjectMapper())
+                .scan(root, tempDir.resolve("all-files-summary.json"));
+
+        assertEquals(3, summary.totalFiles());
     }
 }

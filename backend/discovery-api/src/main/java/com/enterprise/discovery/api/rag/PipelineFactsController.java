@@ -81,6 +81,10 @@ public class PipelineFactsController {
     private static Map<String, Object> parseFact(String line, Path path) {
         Map<String, Object> fact = new LinkedHashMap<>();
         fact.put("kind", firstField(line, "kind", "objectKind", "dddKind"));
+        fact.put("conceptKind", stringField(line, "conceptKind"));
+        fact.put("functionalArea", stringField(line, "functionalArea"));
+        fact.put("description", stringField(line, "description"));
+        fact.put("evidenceRefs", arrayFields(line, "evidenceRefs"));
         fact.put("sourceFile", stringField(line, "sourceFile"));
         fact.put("name", firstField(line, "name", "ejbName", "beanName",
                 "objectName", "path", "declaringMethod", "methodName",
@@ -107,6 +111,18 @@ public class PipelineFactsController {
             if (!value.isBlank()) return value;
         }
         return "";
+    }
+
+    private static List<String> arrayFields(String line, String name) {
+        Matcher matcher = Pattern.compile(
+                        "\"" + Pattern.quote(name) + "\":\\[(.*?)]")
+                .matcher(line);
+        if (!matcher.find()) return List.of();
+        Matcher values = Pattern.compile("\"([^\"]*)\"")
+                .matcher(matcher.group(1));
+        List<String> result = new ArrayList<>();
+        while (values.find()) result.add(values.group(1));
+        return result;
     }
 
     private static String stringField(String line, String name) {

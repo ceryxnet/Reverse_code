@@ -15,6 +15,12 @@ public record SemanticExtractionScope(
         int offset,
         int limit) {
     public SemanticExtractionScope {
+        domain = normalizeWildcard(domain);
+        module = normalizeWildcard(module);
+        packagePrefix = normalizeWildcard(packagePrefix);
+        triageReason = normalizeWildcard(triageReason);
+        sourceFile = normalizeWildcard(sourceFile);
+        methodName = normalizeWildcard(methodName);
         offset = Math.max(0, offset);
         limit = limit <= 0 || limit == Integer.MAX_VALUE
                 ? Integer.MAX_VALUE : Math.min(limit, 5000);
@@ -22,6 +28,12 @@ public record SemanticExtractionScope(
 
     public static SemanticExtractionScope all() {
         return new SemanticExtractionScope("", "", "", "", "", "", 0, 0, Integer.MAX_VALUE);
+    }
+
+    private static String normalizeWildcard(String value) {
+        if (value == null) return "";
+        String normalized = value.trim();
+        return "*".equals(normalized) ? "" : normalized;
     }
 
     public boolean matches(SemanticCandidateArtifact candidate) {

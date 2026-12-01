@@ -57,6 +57,7 @@ import java.nio.file.Path;
 import java.nio.file.Files;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 @RestController
@@ -65,12 +66,15 @@ public class PipelineController {
     private final DataSource dataSource;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final SemanticExtractionJobService semanticJobs;
 
     public PipelineController(DataSource dataSource, ObjectMapper objectMapper,
-                              JdbcTemplate jdbcTemplate) {
+                              JdbcTemplate jdbcTemplate,
+                              SemanticExtractionJobService semanticJobs) {
         this.dataSource = dataSource;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.semanticJobs = semanticJobs;
     }
 
     @PostMapping("/source-discovery")
@@ -259,6 +263,45 @@ public class PipelineController {
                             : exception.getMessage()),
                     exception);
         }
+    }
+
+    @PostMapping("/semantic-extraction/jobs")
+    public Map<String, Object> startSemanticJob(
+            @RequestParam String repository,
+            @RequestParam(defaultValue = "./semantic-output") String outputDirectory,
+            @RequestParam(defaultValue = "http://127.0.0.1:11434") String aiNodeUrl,
+            @RequestParam(defaultValue = "") String domain,
+            @RequestParam(defaultValue = "") String module,
+            @RequestParam(defaultValue = "") String packagePrefix,
+            @RequestParam(defaultValue = "") String triageReason,
+            @RequestParam(defaultValue = "") String sourceFile,
+            @RequestParam(defaultValue = "") String methodName,
+            @RequestParam(defaultValue = "0") int line,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(defaultValue = "0") int limit) {
+        return semanticJobs.start(
+                Path.of(repository), Path.of(outputDirectory),
+                normalizeAiNodeUrl(aiNodeUrl),
+                new SemanticExtractionScope(domain, module, packagePrefix,
+                        triageReason, sourceFile, methodName, line, offset, limit));
+    }
+
+    @GetMapping("/semantic-extraction/jobs/current")
+    public Map<String, Object> currentSemanticJob() {
+        return semanticJobs.current();
+    }
+
+    @GetMapping("/semantic-extraction/jobs/{id}")
+    public Map<String, Object> semanticJob(
+            @org.springframework.web.bind.annotation.PathVariable String id) {
+        return semanticJobs.get(id);
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping(
+            "/semantic-extraction/jobs/{id}")
+    public Map<String, Object> cancelSemanticJob(
+            @org.springframework.web.bind.annotation.PathVariable String id) {
+        return semanticJobs.cancel(id);
     }
 
     @GetMapping("/semantic-domains")

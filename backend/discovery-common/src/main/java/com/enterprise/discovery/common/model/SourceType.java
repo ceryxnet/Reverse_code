@@ -11,5 +11,11 @@ public enum SourceType {
     WAR,
     JAR,
     PROPERTIES,
+    REPORT_TEMPLATE,
+    REPORT_COMPILED,
+    WEB_ASSET,
+    IMAGE,
+    DOCUMENT,
+    FONT,
     OTHER
 }
