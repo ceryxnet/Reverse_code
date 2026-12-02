@@ -8,7 +8,7 @@ spring:
     password: ${POSTGRES_PASSWORD:change-me}
   flyway:
     enabled: true
-    target: 9
+#    target: 9
 
 discovery:
   worker:
