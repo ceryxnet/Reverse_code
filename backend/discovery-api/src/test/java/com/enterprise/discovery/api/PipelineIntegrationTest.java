@@ -42,7 +42,8 @@ class PipelineIntegrationTest {
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS source_files (
                         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                        relative_path VARCHAR(2048) UNIQUE,
+                        repository_key VARCHAR(255),
+                        relative_path VARCHAR(2048),
                         source_type VARCHAR(32),
                         module_type VARCHAR(32),
                         ear_name VARCHAR(255),
@@ -53,7 +54,8 @@ class PipelineIntegrationTest {
                         comment_lines BIGINT,
                         status VARCHAR(16),
                         discovered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE(repository_key, relative_path)
                     )
                     """);
         }

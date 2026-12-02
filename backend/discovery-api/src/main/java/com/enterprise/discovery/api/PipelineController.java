@@ -63,6 +63,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.TreeSet;
 import java.util.List;
 import java.util.Map;
@@ -75,14 +77,57 @@ public class PipelineController {
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
     private final SemanticExtractionJobService semanticJobs;
+    private final Path repositoryMount;
+    private final Path outputMount;
 
     public PipelineController(DataSource dataSource, ObjectMapper objectMapper,
                               JdbcTemplate jdbcTemplate,
-                              SemanticExtractionJobService semanticJobs) {
+                              SemanticExtractionJobService semanticJobs,
+                              @org.springframework.beans.factory.annotation.Value(
+                                      "${discovery.source.repository:/input/legacy-app}")
+                              String repositoryMount,
+                              @org.springframework.beans.factory.annotation.Value(
+                                      "${discovery.rag.input-directory:/app/rag-output}")
+                              String outputMount) {
         this.dataSource = dataSource;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.semanticJobs = semanticJobs;
+        this.repositoryMount = Path.of(repositoryMount).toAbsolutePath().normalize();
+        this.outputMount = Path.of(outputMount).toAbsolutePath().normalize();
+    }
+
+    @GetMapping("/repositories")
+    public Map<String, Object> repositories() throws IOException {
+        if (!Files.isDirectory(repositoryMount)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Volume sorgenti non disponibile: " + repositoryMount);
+        }
+        Files.createDirectories(outputMount);
+        List<Map<String, Object>> repositories;
+        try (Stream<Path> paths = Files.list(repositoryMount)) {
+            repositories = paths
+                    .filter(Files::isDirectory)
+                    .filter(path -> !path.getFileName().toString().startsWith("."))
+                    .sorted(Comparator.comparing(path ->
+                            path.getFileName().toString().toLowerCase()))
+                    .map(path -> {
+                        String name = path.getFileName().toString();
+                        Map<String, Object> repository = new LinkedHashMap<>();
+                        repository.put("name", name);
+                        repository.put("sourcePath", path.toAbsolutePath()
+                                .normalize().toString());
+                        repository.put("outputDirectory", outputMount
+                                .resolve(name + "_DISCOVER").toString());
+                        return repository;
+                    })
+                    .toList();
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("sourceRoot", repositoryMount.toString());
+        result.put("outputRoot", outputMount.toString());
+        result.put("repositories", repositories);
+        return result;
     }
 
     @PostMapping("/source-discovery")
