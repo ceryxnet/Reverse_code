@@ -179,6 +179,8 @@ td { color: #bed0d8; }
 .ai-scope { border: 1px solid #243f53; border-radius: 9px; background: #091725; padding: 14px; display: grid; gap: 14px; }
 .ai-scope-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ai-scope-header strong { display: block; margin-top: 3px; font-size: 13px; }
+.ai-model-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.ai-model-picker .secondary-button { min-height: 40px; }
 .ai-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ai-scope select { border: 1px solid #1d4659; background: #0d2232; color: #dceaf0; border-radius: 7px; padding: 11px 12px; width: 100%; }
 .semantic-candidates { grid-column: 1 / -1; }
@@ -290,6 +292,7 @@ td { color: #bed0d8; }
   .semantic-job-control { align-items: stretch; flex-direction: column; }
   .ai-scope-grid { grid-template-columns: 1fr; }
   .ai-scope-header { align-items: stretch; flex-direction: column; }
+  .ai-model-picker { grid-template-columns: 1fr; }
   .flow-filters { grid-template-columns: 1fr 1fr; }
   .modernization-workspace, .documentation-workspace { grid-template-columns: 1fr; }
   .modernization-cards { grid-template-columns: 1fr; }

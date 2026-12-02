@@ -67,6 +67,9 @@
 - [x] `struts_discovery.jsonl` and screen/navigation JSONL facts generated
 - [x] Backend Fase 2 secure XML/JSP parser added under `backend/discovery-parser-java`
 - [x] Struts actions, forwards and validation output generated as JSONL
+- [x] Servlet discovery added for `web.xml`, servlet classes and `@WebServlet`
+- [x] Servlet URL mappings and lifecycle methods joined to service/DB2 E2E flows
+- [x] Servlet presentation entries modeled in Neo4j and identified in the E2E UI
 
 ## Pipeline 4 - EJB & JNDI Discovery
 

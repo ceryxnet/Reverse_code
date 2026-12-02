@@ -32,6 +32,7 @@ public class SemanticExtractionJobService {
 
     public Map<String, Object> start(
             Path repository, Path outputDirectory, String aiNodeUrl,
+            String modelName,
             SemanticExtractionScope scope) {
         Job active = current.get();
         if (active != null && active.isRunning()) {
@@ -45,7 +46,7 @@ public class SemanticExtractionJobService {
             job.startedAt.set(Instant.now().toString());
             try {
                 SemanticExtractionSummary summary = new SemanticTriageAndCache(
-                        SemanticExtractionConfig.defaults(aiNodeUrl))
+                        SemanticExtractionConfig.defaults(aiNodeUrl, modelName))
                         .extract(repository, outputDirectory, scope,
                                 job.cancelRequested, job.processed::set);
                 if (job.cancelRequested.get()) {

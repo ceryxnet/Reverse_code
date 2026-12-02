@@ -26,8 +26,13 @@ public record SemanticExtractionConfig(
     }
 
     public static SemanticExtractionConfig defaults(String aiNodeUrl) {
+        return defaults(aiNodeUrl, "qwen2.5-coder:7b-instruct");
+    }
+
+    public static SemanticExtractionConfig defaults(
+            String aiNodeUrl, String modelName) {
         return new SemanticExtractionConfig(aiNodeUrl,
-                "qwen2.5-coder:7b-instruct", Duration.ofSeconds(300), 5,
+                modelName, Duration.ofSeconds(300), 5,
                 12000, 3, Duration.ofMinutes(1));
     }
 }

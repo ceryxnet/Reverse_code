@@ -95,6 +95,11 @@ public class PipelineFactsController {
         fact.put("sqlText", stringField(line, "sqlText"));
         fact.put("strutsAction", stringField(line, "strutsAction"));
         fact.put("actionType", stringField(line, "actionType"));
+        fact.put("presentationType", stringField(line, "presentationType"));
+        fact.put("servletName", stringField(line, "servletName"));
+        fact.put("servletClass", stringField(line, "servletClass"));
+        fact.put("urlPatterns", arrayFields(line, "urlPatterns"));
+        fact.put("lifecycleMethods", arrayFields(line, "lifecycleMethods"));
         fact.put("ejbBean", stringField(line, "ejbBean"));
         fact.put("springBean", stringField(line, "springBean"));
         fact.put("daoMethod", stringField(line, "daoMethod"));

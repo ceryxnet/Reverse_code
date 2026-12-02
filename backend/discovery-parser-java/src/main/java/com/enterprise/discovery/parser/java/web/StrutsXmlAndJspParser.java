@@ -2,6 +2,8 @@ package com.enterprise.discovery.parser.java.web;
 
 import com.enterprise.discovery.common.checkpoint.Sha256;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.expr.AnnotationExpr;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -41,6 +43,7 @@ public final class StrutsXmlAndJspParser {
         long xmlFiles = 0;
         long jspFiles = 0;
         long actions = 0;
+        long servlets = 0;
         long forwards = 0;
         long validationRules = 0;
         long unresolvedForwards = 0;
@@ -75,6 +78,15 @@ public final class StrutsXmlAndJspParser {
                                     writer.newLine();
                                 }
                             }
+                            if (documentName(document).contains("web-app")
+                                    || name.equals("web.xml")) {
+                                for (ServletArtifact servlet :
+                                        parseServlets(document, relative, sha256)) {
+                                    servlets++;
+                                    writer.write(objectMapper.writeValueAsString(servlet));
+                                    writer.newLine();
+                                }
+                            }
                             if (documentName(document).contains("validation")
                                     || relative.toLowerCase().contains("validation")) {
                                 for (String rule : parseValidation(document, relative, sha256)) {
@@ -82,6 +94,13 @@ public final class StrutsXmlAndJspParser {
                                     writer.write(rule);
                                     writer.newLine();
                                 }
+                            }
+                        } else if (name.endsWith(".java")) {
+                            for (ServletArtifact servlet :
+                                    parseServletJava(source, relative, sha256)) {
+                                servlets++;
+                                writer.write(objectMapper.writeValueAsString(servlet));
+                                writer.newLine();
                             }
                         }
                     } catch (Exception exception) {
@@ -96,7 +115,7 @@ public final class StrutsXmlAndJspParser {
                 System.gc();
             }
         }
-        return new WebDiscoverySummary(xmlFiles, jspFiles, actions, forwards,
+        return new WebDiscoverySummary(xmlFiles, jspFiles, actions, servlets, forwards,
                 validationRules, unresolvedForwards, parseFailures);
     }
 
@@ -160,6 +179,127 @@ public final class StrutsXmlAndJspParser {
             }
         }
         return rules;
+    }
+
+    private List<ServletArtifact> parseServlets(
+            Document document, String sourceFile, String sha256) {
+        Map<String, List<String>> patterns = new LinkedHashMap<>();
+        for (Element mapping : elements(document, "servlet-mapping")) {
+            String servletName = childText(mapping, "servlet-name");
+            for (Element pattern : descendants(mapping, "url-pattern")) {
+                String value = pattern.getTextContent().trim();
+                if (!servletName.isBlank() && !value.isBlank()) {
+                    patterns.computeIfAbsent(servletName, ignored ->
+                            new ArrayList<>()).add(value);
+                }
+            }
+        }
+        List<ServletArtifact> servlets = new ArrayList<>();
+        for (Element servlet : elements(document, "servlet")) {
+            String name = childText(servlet, "servlet-name");
+            String servletClass = childText(servlet, "servlet-class");
+            if (name.isBlank() || servletClass.isBlank()) continue;
+            servlets.add(new ServletArtifact(
+                    sourceFile, name, servletClass,
+                    List.copyOf(patterns.getOrDefault(name, List.of())),
+                    List.of(),
+                    childText(servlet, "load-on-startup"),
+                    "WEB_XML", sha256));
+        }
+        return servlets;
+    }
+
+    private List<ServletArtifact> parseServletJava(
+            Path source, String relative, String sha256) throws IOException {
+        byte[] bytes = Files.readAllBytes(source);
+        String content = new String(bytes, StandardCharsets.UTF_8);
+        if (!content.contains("Servlet")) return List.of();
+        var unit = StaticJavaParser.parse(content);
+        List<ServletArtifact> servlets = new ArrayList<>();
+        for (var type : unit.findAll(
+                com.github.javaparser.ast.body.ClassOrInterfaceDeclaration.class)) {
+            boolean servletType = type.getExtendedTypes().stream()
+                    .map(Object::toString)
+                    .anyMatch(name -> name.endsWith("HttpServlet")
+                            || name.endsWith("GenericServlet"));
+            AnnotationExpr webServlet = type.getAnnotations().stream()
+                    .filter(annotation ->
+                            "WebServlet".equals(simpleName(annotation.getNameAsString())))
+                    .findFirst().orElse(null);
+            if (!servletType && webServlet == null) continue;
+            String className = type.getFullyQualifiedName()
+                    .orElse(type.getNameAsString());
+            List<String> patterns = webServlet == null
+                    ? List.of()
+                    : annotationValues(webServlet, "urlPatterns", "value");
+            String name = webServlet == null
+                    ? type.getNameAsString()
+                    : annotationValue(webServlet, "name");
+            servlets.add(new ServletArtifact(
+                    relative, name.isBlank() ? type.getNameAsString() : name,
+                    className, patterns,
+                    type.getMethods().stream()
+                            .map(method -> method.getNameAsString())
+                            .filter(method -> List.of("doGet", "doPost", "doPut",
+                                    "doDelete", "doOptions", "service", "init",
+                                    "destroy").contains(method))
+                            .distinct().sorted().toList(),
+                    "",
+                    webServlet == null ? "CLASS" : "ANNOTATION",
+                    sha256));
+        }
+        return servlets;
+    }
+
+    private String childText(Element parent, String name) {
+        for (Element element : descendants(parent, name)) {
+            return element.getTextContent().trim();
+        }
+        return "";
+    }
+
+    private static String simpleName(String name) {
+        int separator = name.lastIndexOf('.');
+        return separator >= 0 ? name.substring(separator + 1) : name;
+    }
+
+    private static String annotationValue(AnnotationExpr annotation, String key) {
+        if (!annotation.isNormalAnnotationExpr()) return "";
+        return annotation.asNormalAnnotationExpr().getPairs().stream()
+                .filter(pair -> pair.getNameAsString().equals(key))
+                .map(pair -> pair.getValue())
+                .filter(com.github.javaparser.ast.expr.Expression::isStringLiteralExpr)
+                .map(value -> value.asStringLiteralExpr().getValue())
+                .findFirst().orElse("");
+    }
+
+    private static List<String> annotationValues(
+            AnnotationExpr annotation, String... keys) {
+        List<String> result = new ArrayList<>();
+        if (annotation.isSingleMemberAnnotationExpr()) {
+            var value = annotation.asSingleMemberAnnotationExpr().getMemberValue();
+            collectAnnotationStrings(value, result);
+        }
+        if (annotation.isNormalAnnotationExpr()) {
+            for (var pair : annotation.asNormalAnnotationExpr().getPairs()) {
+                if (List.of(keys).contains(pair.getNameAsString())) {
+                    collectAnnotationStrings(pair.getValue(), result);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void collectAnnotationStrings(
+            com.github.javaparser.ast.expr.Expression expression,
+            List<String> values) {
+        if (expression.isStringLiteralExpr()) {
+            values.add(expression.asStringLiteralExpr().getValue());
+        } else if (expression.isArrayInitializerExpr()) {
+            for (var item : expression.asArrayInitializerExpr().getValues()) {
+                collectAnnotationStrings(item, values);
+            }
+        }
     }
 
     private List<String> parseJsp(String sourceFile, Path source, String sha256) throws IOException {

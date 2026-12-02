@@ -32,6 +32,11 @@ type Fact = {
   sqlText?: string
   strutsAction?: string
   actionType?: string
+  presentationType?: string
+  servletName?: string
+  servletClass?: string
+  urlPatterns?: string[]
+  lifecycleMethods?: string[]
   ejbBean?: string
   springBean?: string
   daoMethod?: string
@@ -959,10 +964,10 @@ function FlowViewer() {
           className="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Cerca action, servizio, DAO o tabella..."
+          placeholder="Cerca action, servlet, servizio, DAO o tabella..."
         />
         <select value={action} onChange={(event) => setAction(event.target.value)}>
-          <option value="">Tutte le action ({actions.length})</option>
+          <option value="">Tutti gli ingressi ({actions.length})</option>
           {actions.map((value) => <option key={value} value={value}>{value}</option>)}
         </select>
         <select value={service} onChange={(event) => setService(event.target.value)}>
@@ -988,7 +993,10 @@ function FlowViewer() {
       {loadError && <div className="runner-error">{loadError}</div>}
       {flows.map((flow, index) => (
         <div className="flow-card" key={index}>
-          <span title={flow.actionType}>{flow.strutsAction || 'Unresolved action'}</span>
+          <span title={flow.actionType}>
+            {flow.presentationType === 'SERVLET' ? 'Servlet ' : 'Struts '}
+            {flow.strutsAction || flow.servletName || 'Unresolved entry point'}
+          </span>
           <b>→</b>
           <span>{flow.ejbBean || flow.springBean || 'Unresolved service'}</span>
           <b>→</b>
@@ -996,7 +1004,7 @@ function FlowViewer() {
           <b>→</b>
           <span>{flow.physicalObject || 'Unresolved DB2'}</span>
           <small>
-            {flow.actionType || 'Action type unresolved'}
+            {flow.actionType || 'Entry point type unresolved'}
             {flow.transactionInfo ? ` · ${flow.transactionInfo}` : ''}
           </small>
         </div>
@@ -1449,6 +1457,9 @@ function PipelineRunner() {
   )
   const [output, setOutput] = useState('/app/rag-output')
   const [aiNodeUrl, setAiNodeUrl] = useState('http://host.docker.internal:11434')
+  const [aiModels, setAiModels] = useState<string[]>([])
+  const [aiModel, setAiModel] = useState('')
+  const [aiModelsLoading, setAiModelsLoading] = useState(false)
   const [aiCatalog, setAiCatalog] = useState<SemanticDomain[]>(
     savedCatalog?.catalog || []
   )
@@ -1544,10 +1555,15 @@ function PipelineRunner() {
   }
 
   async function startSemanticJob(scopeOverrides: SemanticScopeInput = {}) {
+    if (!aiModel.trim()) {
+      setError('Selezionare un modello disponibile sul Nodo AI.')
+      return
+    }
     const params = semanticScope(scopeOverrides)
     params.set('repository', repository.trim())
     params.set('outputDirectory', output.trim() + '/semantic')
     params.set('aiNodeUrl', aiNodeUrl.trim())
+    params.set('modelName', aiModel.trim())
     try {
       const response = await fetch(
         `/api/pipelines/semantic-extraction/jobs?${params}`,
@@ -1722,6 +1738,34 @@ function PipelineRunner() {
     }
   }
 
+  async function loadAiModels() {
+    if (!aiNodeUrl.trim()) {
+      setError('Inserire URL Nodo AI prima di interrogare i modelli.')
+      return
+    }
+    setAiModelsLoading(true)
+    setError('')
+    try {
+      const params = new URLSearchParams({ aiNodeUrl: aiNodeUrl.trim() })
+      const models = await getJson<string[]>(
+        `/api/pipelines/semantic-models?${params}`
+      )
+      setAiModels(models)
+      setAiModel((current) => models.includes(current) ? current : models[0] || '')
+      if (models.length === 0) {
+        setError('Il Nodo AI è raggiungibile, ma non espone modelli installati.')
+      }
+    } catch (caught) {
+      setAiModels([])
+      setAiModel('')
+      setError(caught instanceof Error
+        ? caught.message
+        : 'Impossibile interrogare i modelli del Nodo AI')
+    } finally {
+      setAiModelsLoading(false)
+    }
+  }
+
   return (
     <section className="pipeline-runner">
       <div className="panel node1-runner">
@@ -1798,12 +1842,48 @@ function PipelineRunner() {
             />
             <input
               value={aiNodeUrl}
-              onChange={(event) => setAiNodeUrl(event.target.value)}
+              onChange={(event) => {
+                setAiNodeUrl(event.target.value)
+                setAiModels([])
+                setAiModel('')
+              }}
               placeholder="http://host.docker.internal:11434"
               disabled={running !== null}
               required
             />
           </label>
+          <div className="ai-model-picker">
+            <label>
+              <TooltipLabel
+                text="Modello AI"
+                description="Elenco recuperato dall'endpoint /api/tags del Nodo AI selezionato."
+              />
+              <select
+                value={aiModel}
+                onChange={(event) => setAiModel(event.target.value)}
+                disabled={running !== null || aiModelsLoading || aiModels.length === 0}
+              >
+                <option value="">
+                  {aiModelsLoading
+                    ? 'Interrogazione Nodo AI…'
+                    : aiModels.length > 0
+                      ? 'Seleziona un modello'
+                      : 'Modelli non caricati'}
+                </option>
+                {aiModels.map((model) => (
+                  <option key={model} value={model}>{model}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => void loadAiModels()}
+              disabled={running !== null || aiModelsLoading || !aiNodeUrl.trim()}
+            >
+              {aiModelsLoading ? 'Caricamento…' : 'Carica modelli'}
+            </button>
+          </div>
           <section className="ai-scope">
             <div className="ai-scope-header">
               <div>
@@ -1957,7 +2037,7 @@ function PipelineRunner() {
           <button
             className="run-button ai-button"
             type="button"
-            disabled={running !== null}
+            disabled={running !== null || !aiModel}
             onClick={() => void executeSteps('ai')}
             title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama o llama.cpp raggiungibile."
           >

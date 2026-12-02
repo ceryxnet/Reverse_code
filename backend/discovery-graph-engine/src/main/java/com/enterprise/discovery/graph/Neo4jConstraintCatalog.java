@@ -6,7 +6,7 @@ import java.util.Set;
 public final class Neo4jConstraintCatalog {
     private static final Set<String> LABELS = Set.of(
             "ModuleEAR", "Package", "Class", "Interface", "Method", "JSP",
-            "StrutsAction", "FormBean", "EJB", "SpringBean", "DAO", "SQLQuery",
+            "StrutsAction", "Servlet", "FormBean", "EJB", "SpringBean", "DAO", "SQLQuery",
             "DB2Table", "DB2Column", "DB2Procedure", "DB2Trigger", "E2EFlow",
             "BusinessRule", "BusinessProcess",
             "Screen", "EjbBean", "Db2Object", "SourceEvidence",
@@ -32,6 +32,7 @@ public final class Neo4jConstraintCatalog {
                 "CREATE CONSTRAINT method_key IF NOT EXISTS FOR (n:Method) REQUIRE n.key IS UNIQUE",
                 "CREATE CONSTRAINT jsp_key IF NOT EXISTS FOR (n:JSP) REQUIRE n.key IS UNIQUE",
                 "CREATE CONSTRAINT struts_action_key IF NOT EXISTS FOR (n:StrutsAction) REQUIRE n.key IS UNIQUE",
+                "CREATE CONSTRAINT servlet_key IF NOT EXISTS FOR (n:Servlet) REQUIRE n.key IS UNIQUE",
                 "CREATE CONSTRAINT formbean_key IF NOT EXISTS FOR (n:FormBean) REQUIRE n.key IS UNIQUE",
                 "CREATE CONSTRAINT ejb_key IF NOT EXISTS FOR (n:EJB) REQUIRE n.key IS UNIQUE",
                 "CREATE CONSTRAINT springbean_key IF NOT EXISTS FOR (n:SpringBean) REQUIRE n.key IS UNIQUE",
