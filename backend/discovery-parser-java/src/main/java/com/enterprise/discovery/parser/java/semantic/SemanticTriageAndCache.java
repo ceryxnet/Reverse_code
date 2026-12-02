@@ -1,6 +1,7 @@
 package com.enterprise.discovery.parser.java.semantic;
 
 import com.enterprise.discovery.common.checkpoint.Sha256;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
@@ -28,8 +29,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongConsumer;
 
 public final class SemanticTriageAndCache {
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final SemanticExtractionConfig config;
     private final HttpClient httpClient;
     private int consecutiveFailures;
@@ -49,11 +53,19 @@ public final class SemanticTriageAndCache {
     public SemanticExtractionSummary extract(
             Path sourceRoot, Path outputDirectory,
             SemanticExtractionScope scope) throws Exception {
+        return extract(sourceRoot, outputDirectory, scope,
+                new AtomicBoolean(), ignored -> { });
+    }
+
+    public SemanticExtractionSummary extract(
+            Path sourceRoot, Path outputDirectory,
+            SemanticExtractionScope scope, AtomicBoolean cancelRequested,
+            LongConsumer progress) throws Exception {
         Files.createDirectories(outputDirectory);
         validateNode();
         Path cachePath = outputDirectory.resolve("semantic-response-cache.jsonl");
         Map<String, String> cache = readCache(cachePath);
-        TriageResult triage = triage(sourceRoot);
+        TriageResult triage = triage(sourceRoot, cancelRequested);
         List<SemanticCandidateArtifact> selected = triage.candidates().stream()
                 .filter(scope::matches)
                 .skip(scope.offset())
@@ -78,6 +90,9 @@ public final class SemanticTriageAndCache {
                      StandardCharsets.UTF_8, StandardOpenOption.CREATE,
                      StandardOpenOption.APPEND)) {
             for (SemanticCandidateArtifact candidate : selected) {
+                if (cancelRequested.get() || Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedException("Semantic AI extraction cancelled");
+                }
                 String prompt = buildPrompt(candidate);
                 if (prompt.length() > config.maxPayloadCharacters()) {
                     prompt = prompt.substring(0, config.maxPayloadCharacters());
@@ -98,14 +113,22 @@ public final class SemanticTriageAndCache {
                         consecutiveFailures = 0;
                         if (!response.isBlank()) {
                             cache.put(promptKey, response);
-                            cacheWriter.write("{\"promptKey\":\"" + escape(promptKey)
-                                    + "\",\"modelName\":\"" + escape(config.modelName())
-                                    + "\",\"response\":\"" + escape(response)
-                                    + "\",\"status\":\"SUCCEEDED\",\"timestamp\":\""
-                                    + escape(Instant.now().toString()) + "\"}");
+                            cacheWriter.write(OBJECT_MAPPER.writeValueAsString(
+                                    Map.of(
+                                            "promptKey", promptKey,
+                                            "modelName", config.modelName(),
+                                            "response", response,
+                                            "status", "SUCCEEDED",
+                                            "timestamp", Instant.now().toString())));
                             cacheWriter.newLine();
                         }
                     } catch (Exception exception) {
+                        if (exception instanceof InterruptedException
+                                || cancelRequested.get()
+                                || Thread.currentThread().isInterrupted()) {
+                            throw new InterruptedException(
+                                    "Semantic AI extraction cancelled");
+                        }
                         failures++;
                         consecutiveFailures++;
                         if (consecutiveFailures >= config.circuitFailureThreshold()) {
@@ -122,6 +145,7 @@ public final class SemanticTriageAndCache {
                         response == null ? "" : response, Instant.now().toString());
                 findingsWriter.write(toFindingJson(finding));
                 findingsWriter.newLine();
+                progress.accept(inferenceCalls + cacheHits + failures + circuitOpen);
             }
         }
         if (inferenceCalls > 0 && cacheHits == 0 && failures >= inferenceCalls) {
@@ -179,6 +203,15 @@ public final class SemanticTriageAndCache {
     }
 
     private TriageResult triage(Path sourceRoot) throws IOException {
+        try {
+            return triage(sourceRoot, new AtomicBoolean());
+        } catch (InterruptedException exception) {
+            throw new IOException(exception);
+        }
+    }
+
+    private TriageResult triage(Path sourceRoot, AtomicBoolean cancelRequested)
+            throws IOException, InterruptedException {
         List<SemanticCandidateArtifact> candidates = new ArrayList<>();
         long excluded = 0;
         if (!Files.isDirectory(sourceRoot)) {
@@ -188,11 +221,19 @@ public final class SemanticTriageAndCache {
             for (Path source : (Iterable<Path>) walk.filter(Files::isRegularFile)
                     .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".java"))
                     .filter(path -> !isExcluded(sourceRoot, path))::iterator) {
+                if (cancelRequested.get() || Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedException("Semantic AI extraction cancelled");
+                }
                 CompilationUnit unit = StaticJavaParser.parse(source);
                 String relative = sourceRoot.relativize(source).toString().replace('\\', '/');
                 for (ClassOrInterfaceDeclaration type : unit.findAll(ClassOrInterfaceDeclaration.class)) {
                     String declaringType = type.getFullyQualifiedName().orElse(type.getNameAsString());
                     for (MethodDeclaration method : type.getMethods()) {
+                        if (cancelRequested.get()
+                                || Thread.currentThread().isInterrupted()) {
+                            throw new InterruptedException(
+                                    "Semantic AI extraction cancelled");
+                        }
                         String name = method.getNameAsString();
                         long complexity = mccabe(method);
                         String sourceText = method.toString();
@@ -355,16 +396,24 @@ public final class SemanticTriageAndCache {
     }
 
     private static String toFindingJson(SemanticFindingArtifact finding) {
-        return "{\"kind\":\"SEMANTIC_FINDING\",\"promptKey\":\"" + escape(finding.promptKey())
-                + "\",\"modelName\":\"" + escape(finding.modelName())
-                + "\",\"sourceFile\":\"" + escape(finding.sourceFile())
-                + "\",\"declaringType\":\"" + escape(finding.declaringType())
-                + "\",\"methodName\":\"" + escape(finding.methodName())
-                + "\",\"line\":" + finding.line()
-                + ",\"triageReason\":\"" + escape(finding.triageReason())
-                + ",\"status\":\"" + escape(finding.status())
-                + "\",\"response\":\"" + escape(finding.responseJson())
-                + "\",\"timestamp\":\"" + escape(finding.timestamp()) + "\"}";
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("kind", "SEMANTIC_FINDING");
+            payload.put("promptKey", finding.promptKey());
+            payload.put("modelName", finding.modelName());
+            payload.put("sourceFile", finding.sourceFile());
+            payload.put("declaringType", finding.declaringType());
+            payload.put("methodName", finding.methodName());
+            payload.put("line", finding.line());
+            payload.put("triageReason", finding.triageReason());
+            payload.put("status", finding.status());
+            payload.put("response", finding.responseJson());
+            payload.put("timestamp", finding.timestamp());
+            return OBJECT_MAPPER.writeValueAsString(payload);
+        } catch (Exception exception) {
+            throw new IllegalStateException(
+                    "Unable to serialize semantic finding", exception);
+        }
     }
 
     private static String escape(String value) {

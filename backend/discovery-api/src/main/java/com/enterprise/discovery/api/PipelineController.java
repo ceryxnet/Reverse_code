@@ -43,6 +43,7 @@ import com.enterprise.discovery.db2.offline.Db2DdlDiscoveryService;
 import com.enterprise.discovery.db2.lineage.Db2DynamicLineageService;
 import com.enterprise.discovery.db2.lineage.LineageSummary;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -56,7 +57,15 @@ import javax.sql.DataSource;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.TreeSet;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 @RestController
@@ -65,12 +74,15 @@ public class PipelineController {
     private final DataSource dataSource;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final SemanticExtractionJobService semanticJobs;
 
     public PipelineController(DataSource dataSource, ObjectMapper objectMapper,
-                              JdbcTemplate jdbcTemplate) {
+                              JdbcTemplate jdbcTemplate,
+                              SemanticExtractionJobService semanticJobs) {
         this.dataSource = dataSource;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.semanticJobs = semanticJobs;
     }
 
     @PostMapping("/source-discovery")
@@ -94,7 +106,7 @@ public class PipelineController {
                     .filter(path -> {
                         String name = path.getFileName().toString().toLowerCase();
                         return name.endsWith(".xml") || name.endsWith(".jsp")
-                                || name.endsWith(".jspx");
+                                || name.endsWith(".jspx") || name.endsWith(".java");
                     })
                     .limit(500000)
                     .toList();
@@ -227,6 +239,7 @@ public class PipelineController {
             @RequestParam String repository,
             @RequestParam(defaultValue = "./semantic-output") String outputDirectory,
             @RequestParam(defaultValue = "http://127.0.0.1:11434") String aiNodeUrl,
+            @RequestParam String modelName,
             @RequestParam(defaultValue = "") String domain,
             @RequestParam(defaultValue = "") String module,
             @RequestParam(defaultValue = "") String packagePrefix,
@@ -240,7 +253,7 @@ public class PipelineController {
         String configuredUrl = normalizeAiNodeUrl(aiNodeUrl);
         try {
             return new SemanticTriageAndCache(
-                    SemanticExtractionConfig.defaults(configuredUrl))
+                    SemanticExtractionConfig.defaults(configuredUrl, modelName))
                     .extract(Path.of(repository), Path.of(outputDirectory),
                             new SemanticExtractionScope(
                                     domain, module, packagePrefix, triageReason,
@@ -259,6 +272,90 @@ public class PipelineController {
                             : exception.getMessage()),
                     exception);
         }
+    }
+
+    @PostMapping("/semantic-extraction/jobs")
+    public Map<String, Object> startSemanticJob(
+            @RequestParam String repository,
+            @RequestParam(defaultValue = "./semantic-output") String outputDirectory,
+            @RequestParam(defaultValue = "http://127.0.0.1:11434") String aiNodeUrl,
+            @RequestParam String modelName,
+            @RequestParam(defaultValue = "") String domain,
+            @RequestParam(defaultValue = "") String module,
+            @RequestParam(defaultValue = "") String packagePrefix,
+            @RequestParam(defaultValue = "") String triageReason,
+            @RequestParam(defaultValue = "") String sourceFile,
+            @RequestParam(defaultValue = "") String methodName,
+            @RequestParam(defaultValue = "0") int line,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(defaultValue = "0") int limit) {
+        return semanticJobs.start(
+                Path.of(repository), Path.of(outputDirectory),
+                normalizeAiNodeUrl(aiNodeUrl),
+                modelName,
+                new SemanticExtractionScope(domain, module, packagePrefix,
+                        triageReason, sourceFile, methodName, line, offset, limit));
+    }
+
+    @GetMapping("/semantic-models")
+    public List<String> semanticModels(@RequestParam String aiNodeUrl)
+            throws IOException, InterruptedException {
+        String configuredUrl = normalizeAiNodeUrl(aiNodeUrl);
+        URI endpoint;
+        try {
+            endpoint = URI.create(
+                            configuredUrl.replaceAll("/+$", "") + "/api/tags");
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "URL Nodo AI non valido: " + aiNodeUrl, exception);
+        }
+        HttpRequest request = HttpRequest.newBuilder(endpoint)
+                        .timeout(Duration.ofSeconds(10))
+                        .GET()
+                        .build();
+        HttpClient client = HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofSeconds(10))
+                        .build();
+        HttpResponse<String> response;
+        try {
+            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                            "Impossibile interrogare il Nodo AI: " + configuredUrl,
+                            exception);
+        }
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                            "Il Nodo AI ha restituito HTTP " + response.statusCode()
+                                    + " da " + endpoint);
+        }
+        JsonNode models = objectMapper.readTree(response.body()).path("models");
+        List<String> names = new ArrayList<>();
+        if (models.isArray()) {
+            for (JsonNode model : models) {
+                        String name = model.path("name").asText("");
+                        if (!name.isBlank()) names.add(name);
+            }
+        }
+        return List.copyOf(new TreeSet<>(names));
+    }
+
+    @GetMapping("/semantic-extraction/jobs/current")
+    public Map<String, Object> currentSemanticJob() {
+        return semanticJobs.current();
+    }
+
+    @GetMapping("/semantic-extraction/jobs/{id}")
+    public Map<String, Object> semanticJob(
+            @org.springframework.web.bind.annotation.PathVariable String id) {
+        return semanticJobs.get(id);
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping(
+            "/semantic-extraction/jobs/{id}")
+    public Map<String, Object> cancelSemanticJob(
+            @org.springframework.web.bind.annotation.PathVariable String id) {
+        return semanticJobs.cancel(id);
     }
 
     @GetMapping("/semantic-domains")

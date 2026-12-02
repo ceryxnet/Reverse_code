@@ -53,7 +53,7 @@ public final class Neo4jBatchBuilder {
         writeCypher(outputDirectory.resolve("neo4j-batch.cypher"),
                 nodes.values().stream().toList(), relationships);
         return new Neo4jBatchSummary(facts, nodes.size(), relationships.size(),
-                nodes.size() == 0 ? 0 : 24, 0, failures);
+                nodes.size() == 0 ? 0 : 25, 0, failures);
     }
 
     private void addFact(String fact, Map<String, GraphNodeArtifact> nodes,
@@ -62,6 +62,7 @@ public final class Neo4jBatchBuilder {
         switch (kind) {
             case "JSP" -> addJsp(fact, nodes, relationships);
             case "STRUTS_ACTION" -> addStrutsAction(fact, nodes, relationships);
+            case "SERVLET" -> addServlet(fact, nodes, relationships);
             case "EJB_BINDING", "EJB_BEAN" -> addEjbBean(fact, nodes, relationships);
             case "SPRING_BEAN" -> addSpringBean(fact, nodes, relationships);
             case "DB2_QUERY" -> addDb2Query(fact, nodes, relationships);
@@ -166,7 +167,38 @@ public final class Neo4jBatchBuilder {
                     actionId, classId, "IMPLEMENTED_BY", Map.of()));
             addPackage(nodes, relationships, classId, actionType);
         }
+
         addSourceProvenance(nodes, relationships, actionId,
+                field(fact, "sourceFile"));
+    }
+
+    private void addServlet(String fact, Map<String, GraphNodeArtifact> nodes,
+                            List<GraphRelationshipArtifact> relationships) {
+        String servletClass = field(fact, "servletClass");
+        String name = field(fact, "servletName");
+        if (servletClass.isBlank() && name.isBlank()) return;
+        String key = name.isBlank() ? servletClass : name;
+        String servletId = "servlet:" + key;
+        Map<String, String> properties = new java.util.LinkedHashMap<>();
+        properties.put("key", key);
+        properties.put("servletClass", servletClass);
+        properties.put("sourceFile", field(fact, "sourceFile"));
+        properties.put("declarationType", field(fact, "declarationType"));
+        properties.put("lifecycleMethods",
+                String.join(",", fieldArray(fact, "lifecycleMethods")));
+        List<String> patterns = fieldArray(fact, "urlPatterns");
+        String pattern = patterns.isEmpty() ? "" : patterns.getFirst();
+        if (!pattern.isBlank()) properties.put("urlPattern", pattern);
+        putNode(nodes, servletId, "Servlet", properties);
+        if (!servletClass.isBlank()) {
+            String classId = "class:" + servletClass;
+            putNode(nodes, classId, "Class",
+                    Map.of("key", servletClass, "package", packageName(servletClass)));
+            relationships.add(new GraphRelationshipArtifact(
+                    servletId, classId, "IMPLEMENTED_BY", Map.of()));
+            addPackage(nodes, relationships, classId, servletClass);
+        }
+        addSourceProvenance(nodes, relationships, servletId,
                 field(fact, "sourceFile"));
     }
 
@@ -228,11 +260,16 @@ public final class Neo4jBatchBuilder {
         String action = field(fact, "strutsAction");
         if (!action.isBlank()) {
             String actionId = "action:" + normalizeActionPath(action);
-            putNode(nodes, actionId, "StrutsAction",
-                    Map.of("key", normalizeActionPath(action),
+            String presentationType = field(fact, "presentationType");
+            boolean servlet = "SERVLET".equals(presentationType);
+            String entryId = servlet && !field(fact, "servletName").isBlank()
+                    ? "servlet:" + field(fact, "servletName") : actionId;
+            putNode(nodes, entryId, servlet ? "Servlet" : "StrutsAction",
+                    Map.of("key", servlet ? field(fact, "servletName")
+                                    : normalizeActionPath(action),
                             "actionType", field(fact, "actionType")));
             relationships.add(new GraphRelationshipArtifact(
-                    actionId, flowNode, "TRIGGERS_FLOW", Map.of()));
+                    entryId, flowNode, "TRIGGERS_FLOW", Map.of()));
         }
         String ejb = field(fact, "ejbBean");
         if (!ejb.isBlank()) {
@@ -369,6 +406,7 @@ public final class Neo4jBatchBuilder {
         lines.add("CREATE CONSTRAINT db2_table_key IF NOT EXISTS FOR (n:DB2Table) REQUIRE n.key IS UNIQUE;");
         lines.add("CREATE CONSTRAINT screen_key IF NOT EXISTS FOR (n:JSP) REQUIRE n.key IS UNIQUE;");
         lines.add("CREATE CONSTRAINT action_key IF NOT EXISTS FOR (n:StrutsAction) REQUIRE n.key IS UNIQUE;");
+        lines.add("CREATE CONSTRAINT servlet_key IF NOT EXISTS FOR (n:Servlet) REQUIRE n.key IS UNIQUE;");
         lines.add("CREATE CONSTRAINT flow_key IF NOT EXISTS FOR (n:E2EFlow) REQUIRE n.key IS UNIQUE;");
         lines.add("CREATE CONSTRAINT business_rule_key IF NOT EXISTS FOR (n:BusinessRule) REQUIRE n.key IS UNIQUE;");
         lines.add("CREATE CONSTRAINT business_process_key IF NOT EXISTS FOR (n:BusinessProcess) REQUIRE n.key IS UNIQUE;");

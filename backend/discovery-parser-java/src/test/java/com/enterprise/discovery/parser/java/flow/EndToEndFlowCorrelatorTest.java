@@ -154,4 +154,39 @@ class EndToEndFlowCorrelatorTest {
         assertTrue(jsonl.contains("\"ejbBean\":\"DraftControllerBean\""));
         assertTrue(jsonl.contains("\"ejbBean\":\"CIFControllerBean\""));
     }
+
+    @Test
+    void correlatesServletEntryPointThroughBusinessServiceToDb2() throws Exception {
+        Path input = tempDir.resolve("servlet-flow");
+        Files.createDirectories(input);
+        Files.writeString(input.resolve("web-output.jsonl"),
+                """
+                {"kind":"SERVLET","sourceFile":"web.xml","servletName":"OrderServlet","servletClass":"com.example.OrderServlet","urlPatterns":["/orders"],"declarationType":"WEB_XML"}
+                """, StandardCharsets.UTF_8);
+        Files.writeString(input.resolve("ejb-output.jsonl"),
+                """
+                {"kind":"EJB_BEAN","ejbName":"OrderControllerBean","implementationType":"com.example.OrderControllerBean","sourceFile":"OrderBean.java"}
+                """, StandardCharsets.UTF_8);
+        Files.writeString(input.resolve("spring-output.jsonl"), "",
+                StandardCharsets.UTF_8);
+        Files.writeString(input.resolve("db2-lineage-output.jsonl"),
+                """
+                {"kind":"DB2_QUERY","sourceFile":"OrderDao.java","declaringType":"com.example.OrderBusiness","declaringMethod":"save","jdbcType":"SQL_WRAPPER","operation":"UPDATE","tables":["APP.ORDERS"]}
+                """, StandardCharsets.UTF_8);
+        Files.writeString(input.resolve("callgraph-output.jsonl"),
+                """
+                {"kind":"CALL_EDGE","callerType":"com.example.OrderServlet","callerMethod":"doPost","calleeMethod":"createOrderBusiness","resolution":"RESOLVED"}
+                """, StandardCharsets.UTF_8);
+
+        EndToEndFlowSummary summary = new EndToEndFlowCorrelator().correlate(
+                input, tempDir.resolve("servlet-e2e.jsonl"));
+
+        String jsonl = Files.readString(tempDir.resolve("servlet-e2e.jsonl"));
+        assertEquals(1, summary.flows());
+        assertEquals(1, summary.resolvedFlows(), jsonl);
+        assertTrue(jsonl.contains("\"strutsAction\":\"/orders\""));
+        assertTrue(jsonl.contains("\"presentationType\":\"SERVLET\""));
+        assertTrue(jsonl.contains("\"servletName\":\"OrderServlet\""));
+        assertTrue(jsonl.contains("\"physicalObject\":\"APP.ORDERS\""));
+    }
 }

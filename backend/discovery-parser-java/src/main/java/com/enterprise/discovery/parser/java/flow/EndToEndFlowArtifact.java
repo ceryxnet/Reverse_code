@@ -7,6 +7,8 @@ public record EndToEndFlowArtifact(
         String screen,
         String strutsAction,
         String actionType,
+        String presentationType,
+        String servletName,
         String ejbBean,
         String springBean,
         String daoMethod,

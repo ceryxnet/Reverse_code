@@ -31,7 +31,7 @@ class Neo4jBatchBuilderTest {
 
         assertTrue(summary.nodes() >= 6);
         assertTrue(summary.relationships() >= 4);
-        assertEquals(24, summary.constraints());
+        assertEquals(25, summary.constraints());
         assertEquals(0, summary.indexes());
         assertEquals(0, summary.parseFailures());
         assertTrue(Files.exists(tempDir.resolve("graph/neo4j-nodes.jsonl")));
@@ -98,5 +98,27 @@ class Neo4jBatchBuilderTest {
         assertEquals(1, summary.inputFacts());
         assertTrue(nodes.contains("screen.jsp"));
         assertTrue(!nodes.contains("stale.jsp"));
+    }
+
+    @Test
+    void mapsServletsAndTheirFlows() throws Exception {
+        Path input = tempDir.resolve("servlet-facts");
+        Files.createDirectories(input);
+        Files.writeString(input.resolve("servlet.jsonl"),
+                """
+                {"kind":"SERVLET","servletName":"OrderServlet","servletClass":"com.example.OrderServlet","urlPatterns":["/orders"],"declarationType":"WEB_XML","sourceFile":"web.xml"}
+                {"kind":"E2E_FLOW","flowId":"servlet-flow","presentationType":"SERVLET","servletName":"OrderServlet","strutsAction":"/orders","actionType":"com.example.OrderServlet","physicalObject":"APP.ORDERS"}
+                """, StandardCharsets.UTF_8);
+
+        new Neo4jBatchBuilder().build(input, tempDir.resolve("servlet-graph"));
+        String nodes = Files.readString(
+                tempDir.resolve("servlet-graph/neo4j-nodes.jsonl"));
+        String relationships = Files.readString(
+                tempDir.resolve("servlet-graph/neo4j-relationships.jsonl"));
+
+        assertTrue(nodes.contains("\"label\":\"Servlet\""));
+        assertTrue(nodes.contains("\"servletClass\":\"com.example.OrderServlet\""));
+        assertTrue(relationships.contains("\"type\":\"TRIGGERS_FLOW\""));
+        assertTrue(relationships.contains("\"type\":\"IMPLEMENTED_BY\""));
     }
 }

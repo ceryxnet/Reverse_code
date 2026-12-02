@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 public final class EndToEndFlowCorrelator {
     public EndToEndFlowSummary correlate(Path inputDirectory,
                                          Path outputJsonl) throws IOException {
-        List<String> web = readJsonl(inputDirectory, Set.of(".web-output.jsonl",
+        List<String> web = readJsonl(inputDirectory, Set.of("web-output.jsonl",
                 ".web-facts.jsonl", "struts"));
         List<String> ejb = readJsonl(inputDirectory, Set.of(".ejb-output.jsonl",
                 ".ejb-jndi-output.jsonl", "ejb"));
@@ -76,6 +76,8 @@ public final class EndToEndFlowCorrelator {
                         action.screen(),
                         action.path(),
                         action.actionType(),
+                        action.presentationType(),
+                        action.servletName(),
                         resolution.ejb() == null ? "" : resolution.ejb().name(),
                         resolution.spring() == null ? "" : resolution.spring().name(),
                         query.method(),
@@ -105,19 +107,36 @@ public final class EndToEndFlowCorrelator {
     }
 
     private List<ActionNode> extractActions(List<String> web) {
-        List<ActionNode> actions = new ArrayList<>();
+        Map<String, ActionNode> actions = new LinkedHashMap<>();
         for (String fact : web) {
-            if (!fact.contains("\"actionPath\"") && !fact.contains("\"strutsAction\"")
+            boolean servlet = fact.contains("\"kind\":\"SERVLET\"");
+            if (!servlet && !fact.contains("\"actionPath\"") && !fact.contains("\"strutsAction\"")
                     && !(fact.contains("\"kind\":\"STRUTS_ACTION\"")
                     && fact.contains("\"path\""))) continue;
-            actions.add(new ActionNode(
-                    firstField(fact, "actionPath", "path"),
-                    firstField(fact, "actionName", "name"),
-                    firstField(fact, "actionType", "type"),
-                    field(fact, "sourceFile"),
-                    field(fact, "sourceFile")));
+            ActionNode action = servlet
+                    ? new ActionNode(
+                            firstArrayValue(fact, "urlPatterns"),
+                            field(fact, "servletName"),
+                            field(fact, "servletClass"),
+                            field(fact, "servletName"),
+                            field(fact, "sourceFile"),
+                            "SERVLET",
+                            field(fact, "servletName"))
+                    : new ActionNode(
+                            firstField(fact, "actionPath", "path"),
+                            firstField(fact, "actionName", "name"),
+                            firstField(fact, "actionType", "type"),
+                            field(fact, "sourceFile"),
+                            field(fact, "sourceFile"),
+                            "STRUTS_ACTION",
+                            "");
+            String key = action.presentationType() + ":" + action.actionType();
+            ActionNode previous = actions.get(key);
+            if (previous == null || (previous.path().isBlank() && !action.path().isBlank())) {
+                actions.put(key, action);
+            }
         }
-        return actions;
+        return List.copyOf(actions.values());
     }
 
     private List<JndiNode> extractEjbs(List<String> ejbFacts) {
@@ -359,6 +378,8 @@ public final class EndToEndFlowCorrelator {
                 + "\",\"screen\":\"" + escape(flow.screen())
                 + "\",\"strutsAction\":\"" + escape(flow.strutsAction())
                 + "\",\"actionType\":\"" + escape(flow.actionType())
+                + "\",\"presentationType\":\"" + escape(flow.presentationType())
+                + "\",\"servletName\":\"" + escape(flow.servletName())
                 + "\",\"ejbBean\":\"" + escape(flow.ejbBean())
                 + "\",\"springBean\":\"" + escape(flow.springBean())
                 + "\",\"daoMethod\":\"" + escape(flow.daoMethod())
@@ -384,7 +405,8 @@ public final class EndToEndFlowCorrelator {
     }
 
     private record ActionNode(String path, String actionName, String actionType,
-                              String screen, String source) {
+                              String screen, String source, String presentationType,
+                              String servletName) {
     }
 
     private record JndiNode(String name, String type, String source) {

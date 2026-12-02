@@ -18,6 +18,8 @@ type View =
   | 'ejb'
   | 'analysis'
   | 'semantic'
+  | 'ddd'
+  | 'documentation'
   | 'chat'
 
 type Fact = {
@@ -30,10 +32,19 @@ type Fact = {
   sqlText?: string
   strutsAction?: string
   actionType?: string
+  presentationType?: string
+  servletName?: string
+  servletClass?: string
+  urlPatterns?: string[]
+  lifecycleMethods?: string[]
   ejbBean?: string
   springBean?: string
   daoMethod?: string
   transactionInfo?: string
+  conceptKind?: string
+  functionalArea?: string
+  description?: string
+  evidenceRefs?: string[]
   artifact?: string
   raw?: string
 }
@@ -53,6 +64,9 @@ type RagResponse = {
   citations: RagCitation[]
   matchedFacts: string[]
   score: number
+  total: number
+  offset: number
+  limit: number
 }
 
 const navigation: Array<{ id: View; label: string }> = [
@@ -65,6 +79,8 @@ const navigation: Array<{ id: View; label: string }> = [
   { id: 'ejb', label: 'EJB Catalog' },
   { id: 'analysis', label: 'Pipeline Runner' },
   { id: 'semantic', label: 'Semantic AI Output' },
+  { id: 'ddd', label: 'Modernization & DDD' },
+  { id: 'documentation', label: 'Documentation' },
   { id: 'chat', label: 'RAG Chat' }
 ]
 
@@ -148,7 +164,7 @@ function App() {
         {view === 'dashboard' && (
           <Dashboard facts={facts} stats={stats} factCount={factCount} />
         )}
-        {view === 'source' && <SourceExplorer facts={facts} />}
+        {view === 'source' && <SourceExplorer />}
         {view === 'graph' && <KnowledgeGraph />}
         {view === 'flows' && <FlowViewer />}
         {view === 'rules' && <BusinessRules facts={facts} />}
@@ -156,6 +172,8 @@ function App() {
         {view === 'ejb' && <EjbCatalog />}
         {view === 'analysis' && <PipelineRunner />}
         {view === 'semantic' && <SemanticResults />}
+        {view === 'ddd' && <ModernizationView />}
+        {view === 'documentation' && <DocumentationView />}
         {view === 'chat' && <RagChat />}
       </main>
     </div>
@@ -254,29 +272,228 @@ function FilteredTable({ facts, kind, title }: {
   )
 }
 
-function SourceExplorer({ facts }: { facts: Fact[] }) {
+type SourceFileItem = {
+  path: string
+  type: string
+  sizeBytes: number
+  totalLines: number
+  codeLines: number
+  status: string
+}
+
+type SourceFilesPage = {
+  total: number
+  offset: number
+  limit: number
+  items: SourceFileItem[]
+  types: Record<string, number>
+}
+
+type SourceContent = {
+  path: string
+  binary: boolean
+  truncated: boolean
+  content: string
+  message?: string
+}
+
+function SourceExplorer() {
   const [search, setSearch] = useState('')
-  const filtered = useMemo(() => facts.filter((fact) =>
-    JSON.stringify(fact).toLowerCase().includes(search.toLowerCase())
-  ), [facts, search])
+  const [type, setType] = useState('')
+  const [page, setPage] = useState(0)
+  const [data, setData] = useState<SourceFilesPage>({
+    total: 0, offset: 0, limit: 100, items: [], types: {}
+  })
+  const [selected, setSelected] = useState<SourceFileItem | null>(null)
+  const [content, setContent] = useState<SourceContent | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadingContent, setLoadingContent] = useState(false)
+  const [error, setError] = useState('')
+
+  async function loadFiles(nextPage = page) {
+    setLoading(true)
+    setError('')
+    const params = new URLSearchParams({
+      query: search,
+      type,
+      offset: String(nextPage * 100),
+      limit: '100',
+      t: Date.now().toString()
+    })
+    try {
+      setData(await getJson<SourceFilesPage>(`/api/source/files?${params}`))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to load source files')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function openFile(file: SourceFileItem) {
+    setSelected(file)
+    setContent(null)
+    setLoadingContent(true)
+    setError('')
+    try {
+      const params = new URLSearchParams({ path: file.path })
+      setContent(await getJson<SourceContent>(`/api/source/content?${params}`))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to load file content')
+    } finally {
+      setLoadingContent(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadFiles(0)
+  }, [])
+
+  const pages = Math.max(1, Math.ceil(data.total / data.limit))
   return (
-    <section className="panel">
-      <div className="panel-header">
-        <div><p className="eyebrow">SOURCE INVENTORY</p><h2>Evidence Explorer</h2></div>
-        <input className="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search source evidence..." />
+    <section className="panel source-explorer">
+      <div className="panel-header source-header">
+        <div>
+          <p className="eyebrow">SOURCE INVENTORY</p>
+          <h2>Repository File Explorer</h2>
+        </div>
+        <div className="source-filters">
+          <input
+            className="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                setPage(0)
+                void loadFiles(0)
+              }
+            }}
+            placeholder="Cerca percorso file..."
+          />
+          <select value={type} onChange={(event) => {
+            setType(event.target.value)
+            setPage(0)
+          }}>
+            <option value="">Tutti i tipi</option>
+            {Object.entries(data.types).map(([kind, count]) => (
+              <option key={kind} value={kind}>{kind} ({count})</option>
+            ))}
+          </select>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setPage(0)
+              void loadFiles(0)
+            }}
+          >
+            Cerca
+          </button>
+        </div>
       </div>
+      {error && <div className="runner-error">{error}</div>}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Kind</th><th>Name</th><th>Source</th><th>Operation</th></tr></thead>
+          <thead><tr><th>Tipo</th><th>Percorso</th><th>Dimensione</th><th>Righe</th><th>Stato</th><th /></tr></thead>
           <tbody>
-            {filtered.slice(0, 300).map((fact, index) => (
-              <tr key={`${fact.kind}-${index}`}><td><span className="kind">{fact.kind}</span></td><td>{fact.name || '-'}</td><td>{fact.sourceFile || '-'}</td><td>{fact.operation || '-'}</td></tr>
+            {data.items.map((file) => (
+              <tr key={file.path}>
+                <td><span className="kind">{file.type}</span></td>
+                <td className="source-path">{file.path}</td>
+                <td>{formatBytes(file.sizeBytes)}</td>
+                <td>{file.totalLines.toLocaleString()}</td>
+                <td>{file.status}</td>
+                <td>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void openFile(file)}
+                  >
+                    Apri
+                  </button>
+                </td>
+              </tr>
             ))}
           </tbody>
         </table>
+        {!loading && data.items.length === 0 && (
+          <p className="empty">Nessun file corrisponde ai filtri selezionati.</p>
+        )}
       </div>
+      <div className="source-pagination">
+        <span>{data.total.toLocaleString()} file</span>
+        <button
+          type="button"
+          disabled={loading || page === 0}
+          onClick={() => {
+            const next = Math.max(0, page - 1)
+            setPage(next)
+            void loadFiles(next)
+          }}
+        >← Precedente</button>
+        <span>Pagina {page + 1} / {pages}</span>
+        <button
+          type="button"
+          disabled={loading || page + 1 >= pages}
+          onClick={() => {
+            const next = page + 1
+            setPage(next)
+            void loadFiles(next)
+          }}
+        >Successiva →</button>
+      </div>
+
+      {selected && (
+        <div
+          className="source-dialog-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.currentTarget === event.target) {
+              setSelected(null)
+              setContent(null)
+            }
+          }}
+        >
+          <section
+            className="panel source-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="source-dialog-title"
+          >
+            <div className="panel-header">
+              <div>
+                <p className="eyebrow">{selected.type} · {selected.path}</p>
+                <h2 id="source-dialog-title">{selected.path.split('/').pop()}</h2>
+              </div>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => {
+                  setSelected(null)
+                  setContent(null)
+                }}
+              >
+                Chiudi
+              </button>
+            </div>
+            {loadingContent && <p className="empty">Caricamento contenuto…</p>}
+            {content && content.binary && (
+              <p className="empty">{content.message || 'Anteprima testo non disponibile.'}</p>
+            )}
+            {content && !content.binary && (
+              <pre className="source-code">{content.content}</pre>
+            )}
+          </section>
+        </div>
+      )}
     </section>
   )
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 type GraphNodeView = {
@@ -665,15 +882,53 @@ function radialPosition(index: number, total: number, radiusX: number, radiusY: 
 }
 
 function FlowViewer() {
+  const [query, setQuery] = useState('')
+  const [action, setAction] = useState('')
+  const [service, setService] = useState('')
+  const [table, setTable] = useState('')
+  const [status, setStatus] = useState('')
+  const [page, setPage] = useState(0)
   const [flows, setFlows] = useState<Fact[]>([])
+  const [total, setTotal] = useState(0)
+  const [actions, setActions] = useState<string[]>([])
+  const [services, setServices] = useState<string[]>([])
+  const [tables, setTables] = useState<string[]>([])
+  const [resolved, setResolved] = useState(0)
+  const [unresolved, setUnresolved] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
-  const loadFlows = () => {
+  const loadFlows = (nextPage = page) => {
     setLoading(true)
     setLoadError('')
-    return getJson<Fact[]>(`/api/pipeline/facts?kind=E2E_FLOW&limit=5000&t=${Date.now()}`)
-      .then(setFlows)
+    const params = new URLSearchParams({
+      q: query,
+      action,
+      service,
+      table,
+      status,
+      offset: String(nextPage * 100),
+      limit: '100',
+      t: Date.now().toString()
+    })
+    return getJson<{
+      total: number
+      items: Fact[]
+      actions: string[]
+      services: string[]
+      tables: string[]
+      resolved: number
+      unresolved: number
+    }>(`/api/e2e-flows?${params}`)
+      .then((result) => {
+        setFlows(result.items)
+        setTotal(result.total)
+        setActions(result.actions)
+        setServices(result.services)
+        setTables(result.tables)
+        setResolved(result.resolved)
+        setUnresolved(result.unresolved)
+      })
       .catch((caught: unknown) => {
         setLoadError(caught instanceof Error
           ? caught.message
@@ -683,29 +938,65 @@ function FlowViewer() {
   }
 
   useEffect(() => {
-    void loadFlows()
+    void loadFlows(0)
   }, [])
 
+  const pages = Math.max(1, Math.ceil(total / 100))
+
   return (
-    <section className="panel">
+    <section className="panel flow-viewer">
       <div className="panel-header">
         <div><p className="eyebrow">VERTICAL FLOW</p><h2>E2E correlations</h2></div>
         <div className="panel-actions">
-          <span className="runner-count">{loading ? 'Loading…' : flows.length}</span>
+          <span className="runner-count">{loading ? 'Loading…' : `${total.toLocaleString()} flussi`}</span>
           <button
             className="secondary-button"
             type="button"
-            onClick={() => void loadFlows()}
+            onClick={() => void loadFlows(page)}
             disabled={loading}
           >
             Aggiorna
           </button>
         </div>
       </div>
+      <div className="flow-filters">
+        <input
+          className="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Cerca action, servlet, servizio, DAO o tabella..."
+        />
+        <select value={action} onChange={(event) => setAction(event.target.value)}>
+          <option value="">Tutti gli ingressi ({actions.length})</option>
+          {actions.map((value) => <option key={value} value={value}>{value}</option>)}
+        </select>
+        <select value={service} onChange={(event) => setService(event.target.value)}>
+          <option value="">Tutti i servizi ({services.length})</option>
+          {services.map((value) => <option key={value} value={value}>{value}</option>)}
+        </select>
+        <select value={table} onChange={(event) => setTable(event.target.value)}>
+          <option value="">Tutte le tabelle ({tables.length})</option>
+          {tables.map((value) => <option key={value} value={value}>{value}</option>)}
+        </select>
+        <select value={status} onChange={(event) => setStatus(event.target.value)}>
+          <option value="">Risolti + irrisolti</option>
+          <option value="resolved">Risolti ({resolved})</option>
+          <option value="unresolved">Irrisolti ({unresolved})</option>
+        </select>
+        <button className="run-button" type="button" onClick={() => {
+          setPage(0)
+          void loadFlows(0)
+        }} disabled={loading}>
+          Applica filtri
+        </button>
+      </div>
       {loadError && <div className="runner-error">{loadError}</div>}
       {flows.map((flow, index) => (
         <div className="flow-card" key={index}>
-          <span title={flow.actionType}>{flow.strutsAction || 'Unresolved action'}</span>
+          <span title={flow.actionType}>
+            {flow.presentationType === 'SERVLET' ? 'Servlet ' : 'Struts '}
+            {flow.strutsAction || flow.servletName || 'Unresolved entry point'}
+          </span>
           <b>→</b>
           <span>{flow.ejbBean || flow.springBean || 'Unresolved service'}</span>
           <b>→</b>
@@ -713,20 +1004,116 @@ function FlowViewer() {
           <b>→</b>
           <span>{flow.physicalObject || 'Unresolved DB2'}</span>
           <small>
-            {flow.actionType || 'Action type unresolved'}
+            {flow.actionType || 'Entry point type unresolved'}
             {flow.transactionInfo ? ` · ${flow.transactionInfo}` : ''}
           </small>
         </div>
       ))}
       {!loading && flows.length === 0 && !loadError && (
-        <p className="empty">Nessun E2E_FLOW trovato. Eseguire la pipeline End-to-end flows.</p>
+        <p className="empty">Nessun flusso corrisponde ai filtri selezionati.</p>
       )}
+      <div className="flow-pagination">
+        <button type="button" disabled={loading || page === 0} onClick={() => {
+          const next = page - 1
+          setPage(next)
+          void loadFlows(next)
+        }}>← Precedente</button>
+        <span>Pagina {page + 1} / {pages}</span>
+        <button type="button" disabled={loading || page + 1 >= pages} onClick={() => {
+          const next = page + 1
+          setPage(next)
+          void loadFlows(next)
+        }}>Successiva →</button>
+      </div>
     </section>
   )
 }
 
-function BusinessRules({ facts }: { facts: Fact[] }) {
-  return <FilteredTable facts={facts} kind="BUSINESS_RULE" title="Business Rule Catalog" />
+function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
+  const [rules, setRules] = useState<Fact[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  async function loadRules() {
+    setLoading(true)
+    setError('')
+    try {
+      const concepts = await getJson<Fact[]>(
+        `/api/pipeline/facts?kind=BUSINESS_CONCEPT&limit=5000&t=${Date.now()}`
+      )
+      setRules(concepts.filter((concept) =>
+        concept.conceptKind === 'BUSINESS_RULE'
+      ))
+    } catch (caught) {
+      setError(caught instanceof Error
+        ? caught.message
+        : 'Unable to load business rules')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadRules()
+  }, [])
+
+  return (
+    <section className="panel business-rules">
+      <div className="panel-header">
+        <div>
+          <p className="eyebrow">BUSINESS DISCOVERY</p>
+          <h2>Business Rule Catalog</h2>
+        </div>
+        <div className="panel-actions">
+          <span className="runner-count">{loading ? 'Loading…' : rules.length}</span>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={loading}
+            onClick={() => void loadRules()}
+          >
+            Aggiorna
+          </button>
+        </div>
+      </div>
+      {error && <div className="runner-error">{error}</div>}
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Regola</th>
+              <th>Area funzionale</th>
+              <th>Descrizione</th>
+              <th>Evidenza</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rules.map((rule, index) => (
+              <tr key={`${rule.name}-${index}`}>
+                <td><strong>{rule.name || 'Unnamed rule'}</strong></td>
+                <td><span className="kind">{rule.functionalArea || 'General Business'}</span></td>
+                <td>{rule.description || '-'}</td>
+                <td className="evidence-list">
+                  {(rule.evidenceRefs?.length
+                    ? rule.evidenceRefs
+                    : [rule.sourceFile || rule.artifact || '-']
+                  ).map((evidence, evidenceIndex) => (
+                    <span key={`${evidence}-${evidenceIndex}`}>{evidence}</span>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!loading && rules.length === 0 && !error && (
+          <p className="empty">
+            Nessuna business rule disponibile. Eseguire Semantic AI Extraction
+            e poi Business discovery.
+          </p>
+        )}
+      </div>
+    </section>
+  )
 }
 
 function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
@@ -847,6 +1234,18 @@ type PipelineRun = {
   detail?: string
 }
 
+type SemanticJob = {
+  active: boolean
+  id?: string
+  state?: 'QUEUED' | 'RUNNING' | 'CANCELLING' |
+    'COMPLETED' | 'FAILED' | 'CANCELLED'
+  processed?: number
+  startedAt?: string
+  finishedAt?: string
+  error?: string
+  summary?: Record<string, unknown>
+}
+
 type SemanticDomain = {
   domain: string
   module: string
@@ -876,6 +1275,31 @@ type SemanticScopeInput = {
   line?: number
   offset?: number
   limit?: number
+}
+
+const semanticCatalogSessionKey = 'reverse-code.semantic-catalog'
+
+function readSemanticCatalogSession(): {
+  repository: string
+  catalog: SemanticDomain[]
+} | null {
+  try {
+    const saved = window.sessionStorage.getItem(semanticCatalogSessionKey)
+    if (!saved) return null
+    const parsed = JSON.parse(saved) as {
+      repository?: unknown
+      catalog?: unknown
+    }
+    if (typeof parsed.repository !== 'string' || !Array.isArray(parsed.catalog)) {
+      return null
+    }
+    return {
+      repository: parsed.repository,
+      catalog: parsed.catalog as SemanticDomain[]
+    }
+  } catch {
+    return null
+  }
 }
 
 const pipelineSteps: PipelineStep[] = [
@@ -1027,11 +1451,20 @@ async function postPipeline(
 }
 
 function PipelineRunner() {
-  const [repository, setRepository] = useState('/input/legacy-app')
+  const [savedCatalog] = useState(readSemanticCatalogSession)
+  const [repository, setRepository] = useState(
+    savedCatalog?.repository || '/input/legacy-app'
+  )
   const [output, setOutput] = useState('/app/rag-output')
   const [aiNodeUrl, setAiNodeUrl] = useState('http://host.docker.internal:11434')
-  const [aiCatalog, setAiCatalog] = useState<SemanticDomain[]>([])
+  const [aiModels, setAiModels] = useState<string[]>([])
+  const [aiModel, setAiModel] = useState('')
+  const [aiModelsLoading, setAiModelsLoading] = useState(false)
+  const [aiCatalog, setAiCatalog] = useState<SemanticDomain[]>(
+    savedCatalog?.catalog || []
+  )
   const [aiCandidates, setAiCandidates] = useState<SemanticCandidate[]>([])
+  const [aiCandidatesLoaded, setAiCandidatesLoaded] = useState(false)
   const [aiCatalogLoading, setAiCatalogLoading] = useState(false)
   const [aiDomain, setAiDomain] = useState('')
   const [aiModule, setAiModule] = useState('')
@@ -1045,6 +1478,7 @@ function PipelineRunner() {
     pipelineSteps.map((step) => ({ label: step.label, status: 'pending' }))
   )
   const [running, setRunning] = useState<'node1' | 'ai' | null>(null)
+  const [semanticJob, setSemanticJob] = useState<SemanticJob | null>(null)
   const [error, setError] = useState('')
 
   function semanticScope(
@@ -1062,7 +1496,8 @@ function PipelineRunner() {
       ['limit', String(overrides.limit ?? aiLimit)]
     ]
     values.forEach(([key, value]) => {
-      if (value) scope.set(key, value)
+      const normalized = value.trim()
+      if (normalized && normalized !== '*') scope.set(key, normalized)
     })
     return scope
   }
@@ -1076,7 +1511,11 @@ function PipelineRunner() {
     }
 
     setError('')
-    setRunning(mode)
+    if (mode === 'ai') {
+      await startSemanticJob(scopeOverrides)
+      return
+    }
+    setRunning('node1')
     const steps = mode === 'node1'
       ? node1PipelineSteps
       : semanticAiStep ? [semanticAiStep] : []
@@ -1097,7 +1536,7 @@ function PipelineRunner() {
           repository.trim(),
           output.trim(),
           aiNodeUrl.trim(),
-          mode === 'ai' ? semanticScope(scopeOverrides) : undefined
+          undefined
         )
         setRuns((current) => current.map((run) =>
           run.label === step.label ? { ...run, status: 'completed', detail } : run
@@ -1115,7 +1554,144 @@ function PipelineRunner() {
     setRunning(null)
   }
 
-  const completed = runs.filter((run) => run.status === 'completed').length
+  async function startSemanticJob(scopeOverrides: SemanticScopeInput = {}) {
+    if (!aiModel.trim()) {
+      setError('Selezionare un modello disponibile sul Nodo AI.')
+      return
+    }
+    const params = semanticScope(scopeOverrides)
+    params.set('repository', repository.trim())
+    params.set('outputDirectory', output.trim() + '/semantic')
+    params.set('aiNodeUrl', aiNodeUrl.trim())
+    params.set('modelName', aiModel.trim())
+    try {
+      const response = await fetch(
+        `/api/pipelines/semantic-extraction/jobs?${params}`,
+        { method: 'POST' }
+      )
+      const body = await response.json() as SemanticJob & { error?: string }
+      if (!response.ok) {
+        throw new Error(body.error || `Semantic job failed: ${response.status}`)
+      }
+      setSemanticJob(body)
+      sessionStorage.setItem('reverse-code.semantic-job', body.id || '')
+      setRunning('ai')
+      setRuns((current) => current.map((run) =>
+        run.label === 'Semantic AI extraction'
+          ? { ...run, status: 'running', detail: 'Job avviato sul server' }
+          : run
+      ))
+    } catch (caught) {
+      setError(caught instanceof Error
+        ? caught.message
+        : 'Unable to start semantic AI job')
+    }
+  }
+
+  function applySemanticJob(job: SemanticJob) {
+    setSemanticJob(job)
+    if (job.active) {
+      setRunning('ai')
+      setRuns((current) => current.map((run) =>
+        run.label === 'Semantic AI extraction'
+          ? {
+            ...run,
+            status: 'running',
+            detail: `${job.state} · ${job.processed ?? 0} candidati elaborati`
+          }
+          : run
+      ))
+      return
+    }
+    setRunning((current) => current === 'ai' ? null : current)
+    setRuns((current) => current.map((run) => {
+      if (run.label !== 'Semantic AI extraction') return run
+      if (job.state === 'COMPLETED') {
+        return {
+          ...run,
+          status: 'completed',
+          detail: JSON.stringify(job.summary ?? {})
+        }
+      }
+      return {
+        ...run,
+        status: 'failed',
+        detail: job.error || (job.state === 'CANCELLED'
+          ? 'Job interrotto dall’operatore'
+          : `Job terminato: ${job.state}`)
+      }
+    }))
+    sessionStorage.removeItem('reverse-code.semantic-job')
+  }
+
+  async function cancelSemanticJob() {
+    if (!semanticJob?.id) return
+    try {
+      const response = await fetch(
+        `/api/pipelines/semantic-extraction/jobs/${semanticJob.id}`,
+        { method: 'DELETE' }
+      )
+      const job = await response.json() as SemanticJob
+      if (!response.ok) throw new Error(
+        String((job as SemanticJob & { error?: string }).error || response.status)
+      )
+      applySemanticJob(job)
+    } catch (caught) {
+      setError(caught instanceof Error
+        ? caught.message
+        : 'Unable to cancel semantic AI job')
+    }
+  }
+
+  useEffect(() => {
+    let timer: number | undefined
+    let disposed = false
+    const restore = async () => {
+      try {
+        const current = await getJson<SemanticJob>(
+          '/api/pipelines/semantic-extraction/jobs/current'
+        )
+        if (disposed || !current.active) return
+        applySemanticJob(current)
+        timer = window.setInterval(async () => {
+          try {
+            const updated = await getJson<SemanticJob>(
+              `/api/pipelines/semantic-extraction/jobs/${current.id}`
+            )
+            if (!disposed) applySemanticJob(updated)
+            if (!updated.active && timer) {
+              window.clearInterval(timer)
+              timer = undefined
+            }
+          } catch {
+            // The next page poll or user action will surface a durable error.
+          }
+        }, 1000)
+      } catch (caught) {
+        if (!disposed) setError(caught instanceof Error ? caught.message : 'Job status unavailable')
+      }
+    }
+    void restore()
+    return () => {
+      disposed = true
+      if (timer) window.clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!semanticJob?.active || !semanticJob.id) return
+    const timer = window.setInterval(async () => {
+      try {
+        applySemanticJob(await getJson<SemanticJob>(
+          `/api/pipelines/semantic-extraction/jobs/${semanticJob.id}`
+        ))
+      } catch {
+        // The restore poll reconnects when the page remains open.
+      }
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [semanticJob?.id, semanticJob?.active])
+
   const availableModules = aiCatalog.filter((item) =>
     !aiDomain || item.domain === aiDomain
   )
@@ -1128,8 +1704,16 @@ function PipelineRunner() {
     setError('')
     try {
       const params = new URLSearchParams({ repository: repository.trim() })
-      setAiCatalog(await getJson<SemanticDomain[]>(`/api/pipelines/semantic-domains?${params}`))
+      const catalog = await getJson<SemanticDomain[]>(
+        `/api/pipelines/semantic-domains?${params}`
+      )
+      setAiCatalog(catalog)
+      sessionStorage.setItem(semanticCatalogSessionKey, JSON.stringify({
+        repository: repository.trim(),
+        catalog
+      }))
       setAiCandidates([])
+      setAiCandidatesLoaded(false)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load semantic catalog')
     } finally {
@@ -1146,6 +1730,7 @@ function PipelineRunner() {
       setAiCandidates(await getJson<SemanticCandidate[]>(
         `/api/pipelines/semantic-candidates?${params}`
       ))
+      setAiCandidatesLoaded(true)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load semantic candidates')
     } finally {
@@ -1153,15 +1738,47 @@ function PipelineRunner() {
     }
   }
 
+  async function loadAiModels() {
+    if (!aiNodeUrl.trim()) {
+      setError('Inserire URL Nodo AI prima di interrogare i modelli.')
+      return
+    }
+    setAiModelsLoading(true)
+    setError('')
+    try {
+      const params = new URLSearchParams({ aiNodeUrl: aiNodeUrl.trim() })
+      const models = await getJson<string[]>(
+        `/api/pipelines/semantic-models?${params}`
+      )
+      setAiModels(models)
+      setAiModel((current) => models.includes(current) ? current : models[0] || '')
+      if (models.length === 0) {
+        setError('Il Nodo AI è raggiungibile, ma non espone modelli installati.')
+      }
+    } catch (caught) {
+      setAiModels([])
+      setAiModel('')
+      setError(caught instanceof Error
+        ? caught.message
+        : 'Impossibile interrogare i modelli del Nodo AI')
+    } finally {
+      setAiModelsLoading(false)
+    }
+  }
+
   return (
     <section className="pipeline-runner">
-      <div className="panel">
+      <div className="panel node1-runner">
         <div className="panel-header">
           <div>
-            <p className="eyebrow">OFFLINE SOURCE ANALYSIS</p>
-            <h2>Avvia le pipeline sul repository legacy</h2>
+            <p className="eyebrow">NODO 1 / ANALISI LOCALE</p>
+            <h2>Pipeline di discovery deterministiche</h2>
           </div>
-          <span className="runner-count">{completed}/{pipelineSteps.length}</span>
+          <span className="runner-count">
+            {runs.filter((run) =>
+              !run.label.includes('Semantic')
+              && run.status === 'completed').length}/{node1PipelineSteps.length}
+          </span>
         </div>
         <form className="runner-form" onSubmit={(event) => event.preventDefault()}>
           <label>
@@ -1190,6 +1807,34 @@ function PipelineRunner() {
               required
             />
           </label>
+          <div className="runner-help">
+            Questa sequenza analizza il repository senza contattare il Nodo AI:
+            inventario, Struts, EJB, Spring, DB2, call graph, E2E, Neo4j,
+            business discovery e documentazione.
+          </div>
+          <button
+            className="run-button"
+            type="button"
+            disabled={running !== null}
+            onClick={() => void executeSteps('node1')}
+            title="Esegue inventario, parser, DB2, call graph, E2E, Neo4j e documentazione senza chiamare il Nodo AI."
+          >
+            {running === 'node1' ? 'Nodo 1 in esecuzione…' : 'Esegui pipeline Nodo 1'}
+          </button>
+        </form>
+      </div>
+
+      <div className="panel ai-runner">
+        <div className="panel-header">
+          <div>
+            <p className="eyebrow">NODO AI / ANALISI SEMANTICA</p>
+            <h2>Estrazione semantica e scope granulari</h2>
+          </div>
+          <span className="runner-count">
+            {aiCatalog.length > 0 ? `${aiCatalog.length} gruppi caricati` : 'Catalogo non caricato'}
+          </span>
+        </div>
+        <form className="runner-form" onSubmit={(event) => event.preventDefault()}>
           <label>
             <TooltipLabel
               text="URL Nodo AI"
@@ -1197,12 +1842,48 @@ function PipelineRunner() {
             />
             <input
               value={aiNodeUrl}
-              onChange={(event) => setAiNodeUrl(event.target.value)}
+              onChange={(event) => {
+                setAiNodeUrl(event.target.value)
+                setAiModels([])
+                setAiModel('')
+              }}
               placeholder="http://host.docker.internal:11434"
               disabled={running !== null}
               required
             />
           </label>
+          <div className="ai-model-picker">
+            <label>
+              <TooltipLabel
+                text="Modello AI"
+                description="Elenco recuperato dall'endpoint /api/tags del Nodo AI selezionato."
+              />
+              <select
+                value={aiModel}
+                onChange={(event) => setAiModel(event.target.value)}
+                disabled={running !== null || aiModelsLoading || aiModels.length === 0}
+              >
+                <option value="">
+                  {aiModelsLoading
+                    ? 'Interrogazione Nodo AI…'
+                    : aiModels.length > 0
+                      ? 'Seleziona un modello'
+                      : 'Modelli non caricati'}
+                </option>
+                {aiModels.map((model) => (
+                  <option key={model} value={model}>{model}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => void loadAiModels()}
+              disabled={running !== null || aiModelsLoading || !aiNodeUrl.trim()}
+            >
+              {aiModelsLoading ? 'Caricamento…' : 'Carica modelli'}
+            </button>
+          </div>
           <section className="ai-scope">
             <div className="ai-scope-header">
               <div>
@@ -1349,36 +2030,45 @@ function PipelineRunner() {
             </button>
           </section>
           <div className="runner-help">
-            Nodo 1 esegue inventario, parser, grafo e documentazione senza il Nodo AI.
-            L'estrazione semantica è indipendente e usa il secondo pulsante.
-            Con Docker usare host.docker.internal per Ollama locale; localhost punta al container.
-            Su Docker i percorsi predefiniti sono `/input/legacy-app` e `/app/rag-output`.
+            L'estrazione semantica è indipendente dal Nodo 1 e analizza soltanto i
+            metodi selezionati dallo scope. Domini e moduli restano disponibili
+            per tutta la sessione browser dopo il primo caricamento.
           </div>
-          <div className="runner-actions">
-            <button
-              className="run-button"
-              type="button"
-              disabled={running !== null}
-              onClick={() => void executeSteps('node1')}
-              title="Esegue inventario, parser, DB2, call graph, E2E, Neo4j e documentazione senza chiamare il Nodo AI."
-            >
-              {running === 'node1' ? 'Nodo 1 in esecuzione…' : 'Esegui pipeline Nodo 1'}
-            </button>
-            <button
-              className="run-button ai-button"
-              type="button"
-              disabled={running !== null}
-              onClick={() => void executeSteps('ai')}
-              title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama o llama.cpp raggiungibile."
-            >
-              {running === 'ai' ? 'Nodo AI in esecuzione…' : 'Esegui estrazione semantica AI'}
-            </button>
-          </div>
+          <button
+            className="run-button ai-button"
+            type="button"
+            disabled={running !== null || !aiModel}
+            onClick={() => void executeSteps('ai')}
+            title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama o llama.cpp raggiungibile."
+          >
+            {running === 'ai' ? 'Nodo AI in esecuzione…' : 'Esegui estrazione semantica AI'}
+          </button>
+          {semanticJob?.active && (
+            <div className="semantic-job-control">
+              <div>
+                <strong>{semanticJob.state}</strong>
+                <span>
+                  {semanticJob.processed ?? 0} candidati elaborati
+                </span>
+                <small>Job {semanticJob.id}</small>
+              </div>
+              <button
+                className="cancel-button"
+                type="button"
+                onClick={() => void cancelSemanticJob()}
+                disabled={semanticJob.state === 'CANCELLING'}
+              >
+                {semanticJob.state === 'CANCELLING'
+                  ? 'Interruzione richiesta…'
+                  : 'Interrompi estrazione AI'}
+              </button>
+            </div>
+          )}
         </form>
-        {error && <div className="runner-error">{error}</div>}
       </div>
+      {error && <div className="runner-error runner-error-wide">{error}</div>}
 
-      {aiCandidates.length > 0 && (
+      {aiCandidatesLoaded && (
         <div className="panel semantic-candidates">
           <div className="panel-header">
             <div>
@@ -1386,6 +2076,14 @@ function PipelineRunner() {
               <h2>Metodi eseguibili singolarmente</h2>
             </div>
             <span className="runner-count">{aiCandidates.length}</span>
+          </div>
+          <div className="candidate-filter-summary">
+            <span>Dominio: {aiDomain || '*'}</span>
+            <span>Modulo: {aiModule || '*'}</span>
+            <span>Package: {aiPackage || '*'}</span>
+            <span>Triage: {aiReason || '*'}</span>
+            <span>File: {aiSource || '*'}</span>
+            <span>Metodo: {aiMethod || '*'}</span>
           </div>
           <div className="table-wrap">
             <table>
@@ -1429,6 +2127,13 @@ function PipelineRunner() {
                 ))}
               </tbody>
             </table>
+            {aiCandidates.length === 0 && (
+              <p className="empty">
+                Nessun metodo corrisponde ai filtri selezionati. Usa `*` o lascia
+                vuoti dominio, modulo, package, file e metodo per indicare
+                “qualsiasi”; riprova restringendo un filtro alla volta.
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -1492,6 +2197,7 @@ type SemanticResultsPage = {
   scopes: Record<string, number>
   domains: string[]
   modules: string[]
+  malformedLines?: number
 }
 
 function SemanticResults() {
@@ -1641,6 +2347,11 @@ function SemanticResults() {
           <span>{Object.keys(result.scopes).length} file scope</span>
           <span>{result.domains.length} domini</span>
           <span>{result.modules.length} moduli</span>
+          {!!result.malformedLines && (
+            <span className="semantic-warning">
+              {result.malformedLines} righe legacy non valide ignorate
+            </span>
+          )}
         </div>
         {error && <div className="runner-error">{error}</div>}
       </div>
@@ -1741,31 +2452,361 @@ function SemanticResults() {
   )
 }
 
+type DddItem = {
+  id: string
+  dddKind: string
+  name: string
+  boundedContext: string
+  description: string
+  aggregates: string[]
+  commands: string[]
+  events: string[]
+  evidenceRefs: string[]
+  legacyLinks: string[]
+}
+
+type DddPage = {
+  total: number
+  items: DddItem[]
+  domains: Record<string, number>
+  kinds: Record<string, number>
+  evidenceByDomain: Record<string, number>
+  contracts: string[]
+}
+
+function ModernizationView() {
+  const [domain, setDomain] = useState('')
+  const [kind, setKind] = useState('')
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const [data, setData] = useState<DddPage>({
+    total: 0, items: [], domains: {}, kinds: {},
+    evidenceByDomain: {}, contracts: []
+  })
+  const [selected, setSelected] = useState<DddItem | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  async function load(nextPage = page) {
+    setLoading(true)
+    setError('')
+    try {
+      const params = new URLSearchParams({
+        domain, kind, q: query,
+        offset: String(nextPage * 100),
+        limit: '100'
+      })
+      const loaded = await getJson<DddPage>(
+        `/api/modernization-outputs/ddd?${params}`
+      )
+      setData(loaded)
+      setSelected(loaded.items[0] ?? null)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to load DDD output')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { void load(0) }, [])
+  const pages = Math.max(1, Math.ceil(data.total / 100))
+
+  return (
+    <section className="modernization-view">
+      <div className="panel modernization-filters">
+        <div className="panel-header">
+          <div><p className="eyebrow">TARGET DESIGN / DDD</p><h2>Modernization by domain</h2></div>
+          <button className="secondary-button" disabled={loading} onClick={() => void load(0)}>Aggiorna</button>
+        </div>
+        <div className="modernization-metrics">
+          {Object.entries(data.domains).map(([name, count]) => (
+            <button key={name} className={domain === name ? 'active' : ''} onClick={() => {
+              setDomain(name); setPage(0); void load(0)
+            }}>
+              <strong>{name}</strong>
+              <span>{count} artefatti · {data.evidenceByDomain[name] ?? 0} evidenze</span>
+            </button>
+          ))}
+        </div>
+        <div className="modernization-search">
+          <select value={kind} onChange={(event) => setKind(event.target.value)}>
+            <option value="">Tutti i tipi</option>
+            {Object.keys(data.kinds).sort().map((value) => (
+              <option key={value} value={value}>{value} ({data.kinds[value]})</option>
+            ))}
+          </select>
+          <input className="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cerca servizio, processo, aggregate..." />
+          <button className="run-button" onClick={() => { setPage(0); void load(0) }}>Filtra</button>
+        </div>
+        {error && <div className="runner-error">{error}</div>}
+      </div>
+
+      <div className="modernization-workspace">
+        <div className="panel modernization-catalog">
+          <div className="panel-header">
+            <div><p className="eyebrow">ARTIFACTS</p><h2>{data.total.toLocaleString()} risultati</h2></div>
+          </div>
+          <div className="modernization-cards">
+            {data.items.map((item) => (
+              <button
+                key={item.id}
+                className={`modernization-card ${selected?.id === item.id ? 'selected' : ''}`}
+                onClick={() => setSelected(item)}
+              >
+                <span className="kind">{item.dddKind}</span>
+                <strong>{item.name}</strong>
+                <small>{item.description}</small>
+                <b>{item.boundedContext}</b>
+              </button>
+            ))}
+          </div>
+          <div className="semantic-pagination">
+            <button disabled={loading || page === 0} onClick={() => { const next = page - 1; setPage(next); void load(next) }}>← Precedente</button>
+            <span>Pagina {page + 1} / {pages}</span>
+            <button disabled={loading || page + 1 >= pages} onClick={() => { const next = page + 1; setPage(next); void load(next) }}>Successiva →</button>
+          </div>
+        </div>
+        <aside className="panel modernization-detail">
+          <p className="eyebrow">ANALYST VIEW</p>
+          <h2>{selected?.name || 'Seleziona un artefatto'}</h2>
+          {selected && (
+            <>
+              <div className="modernization-section">
+                <span>Dominio</span><strong>{selected.boundedContext}</strong>
+              </div>
+              <div className="modernization-section">
+                <span>Tipo</span><strong>{selected.dddKind}</strong>
+              </div>
+              <div className="modernization-section">
+                <span>Interpretazione</span><p>{selected.description}</p>
+              </div>
+              <AnalystList title="Aggregati" values={selected.aggregates} />
+              <AnalystList title="Command" values={selected.commands} />
+              <AnalystList title="Eventi dominio" values={selected.events} />
+              <AnalystList title="Evidenze legacy" values={selected.evidenceRefs} />
+              <AnalystList title="Link tecnologici" values={selected.legacyLinks} />
+            </>
+          )}
+        </aside>
+      </div>
+    </section>
+  )
+}
+
+function AnalystList({ title, values }: { title: string, values: string[] }) {
+  const cleaned = values.filter(Boolean)
+  if (cleaned.length === 0) return null
+  return (
+    <div className="modernization-section">
+      <span>{title}</span>
+      <ul>{cleaned.map((value, index) => <li key={`${value}-${index}`}>{value}</li>)}</ul>
+    </div>
+  )
+}
+
+type DocumentationItem = {
+  path: string
+  name: string
+  category: string
+  format: string
+  sizeBytes: number
+}
+
+type DocumentationPage = {
+  total: number
+  items: DocumentationItem[]
+  categories: Record<string, number>
+}
+
+function DocumentationView() {
+  const [category, setCategory] = useState('')
+  const [query, setQuery] = useState('')
+  const [data, setData] = useState<DocumentationPage>({
+    total: 0, items: [], categories: {}
+  })
+  const [selected, setSelected] = useState<DocumentationItem | null>(null)
+  const [content, setContent] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  async function load() {
+    setLoading(true)
+    setError('')
+    try {
+      const params = new URLSearchParams({ category, q: query, t: Date.now().toString() })
+      const loaded = await getJson<DocumentationPage>(
+        `/api/modernization-outputs/documentation?${params}`
+      )
+      setData(loaded)
+      if (loaded.items.length > 0) await openDocument(loaded.items[0])
+      else { setSelected(null); setContent('') }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to load documentation')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function openDocument(item: DocumentationItem) {
+    setSelected(item)
+    setContent('')
+    const params = new URLSearchParams({ path: item.path })
+    try {
+      const result = await getJson<{ content: string }>(
+        `/api/modernization-outputs/documentation/content?${params}`
+      )
+      setContent(result.content)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to load document')
+    }
+  }
+
+  useEffect(() => { void load() }, [])
+
+  return (
+    <section className="documentation-view">
+      <div className="panel">
+        <div className="panel-header">
+          <div><p className="eyebrow">GENERATED DOCUMENTATION</p><h2>Documentation by topic</h2></div>
+          <button className="secondary-button" disabled={loading} onClick={() => void load()}>Aggiorna</button>
+        </div>
+        <div className="documentation-filters">
+          <select value={category} onChange={(event) => setCategory(event.target.value)}>
+            <option value="">Tutte le categorie</option>
+            {Object.entries(data.categories).map(([name, count]) => (
+              <option key={name} value={name}>{name} ({count})</option>
+            ))}
+          </select>
+          <input className="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cerca documento..." />
+          <button className="run-button" onClick={() => void load()}>Filtra</button>
+        </div>
+        {error && <div className="runner-error">{error}</div>}
+      </div>
+      <div className="documentation-workspace">
+        <aside className="panel documentation-index">
+          {Object.entries(groupDocuments(data.items)).map(([name, items]) => (
+            <section key={name}>
+              <p className="eyebrow">{name}</p>
+              {items.map((item) => (
+                <button
+                  key={item.path}
+                  className={selected?.path === item.path ? 'active' : ''}
+                  onClick={() => void openDocument(item)}
+                >
+                  <strong>{item.name}</strong>
+                  <small>{item.format.toUpperCase()} · {formatBytes(item.sizeBytes)}</small>
+                </button>
+              ))}
+            </section>
+          ))}
+        </aside>
+        <article className="panel documentation-preview">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">{selected?.category || 'DOCUMENT'}</p>
+              <h2>{selected?.name || 'Seleziona un documento'}</h2>
+            </div>
+          </div>
+          {selected?.format === 'md' || selected?.format === 'adoc'
+            ? <pre className="document-text">{content}</pre>
+            : <pre className="document-code">{content}</pre>}
+        </article>
+      </div>
+    </section>
+  )
+}
+
+function groupDocuments(items: DocumentationItem[]) {
+  return items.reduce<Record<string, DocumentationItem[]>>((groups, item) => {
+    ;(groups[item.category] ??= []).push(item)
+    return groups
+  }, {})
+}
+
 function RagChat() {
   const [query, setQuery] = useState('')
   const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([])
   const [citations, setCitations] = useState<RagCitation[]>([])
+  const [results, setResults] = useState<string[]>([])
+  const [score, setScore] = useState(0)
+  const [searching, setSearching] = useState(false)
+  const [searchMessage, setSearchMessage] = useState('')
+  const [lastRagQuery, setLastRagQuery] = useState('')
+  const [ragOffset, setRagOffset] = useState(0)
+  const [ragTotal, setRagTotal] = useState(0)
+  const [loadingMore, setLoadingMore] = useState(false)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!query.trim()) return
+    if (!query.trim() || searching) return
     const prompt = query.trim()
+    setSearching(true)
+    setSearchMessage(`Ricerca delle evidenze per “${prompt}”…`)
+    setLastRagQuery(prompt)
+    setRagOffset(0)
+    setCitations([])
+    setResults([])
+    setScore(0)
     setMessages((current) => [...current, { role: 'user', text: prompt }])
     setQuery('')
     try {
       const response = await fetch('/api/rag/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: prompt, limit: 5 })
+        body: JSON.stringify({ query: prompt, limit: 5, offset: 0 })
       })
       if (!response.ok) throw new Error(`RAG request failed: ${response.status}`)
       const result = await response.json() as RagResponse
       setMessages((current) => [...current, { role: 'assistant', text: result.answer }])
       setCitations(result.citations)
+      setResults(result.matchedFacts)
+      setScore(result.score)
+      setRagOffset(result.offset + result.matchedFacts.length)
+      setRagTotal(result.total)
+      setSearchMessage(result.matchedFacts.length > 0
+        ? `${result.matchedFacts.length} top evidenze mostrate su ${result.total}.`
+        : 'Nessuna evidenza trovata.')
     } catch (caught) {
       const text = caught instanceof Error ? caught.message : 'RAG unavailable'
       setMessages((current) => [...current, { role: 'assistant', text }])
       setCitations([])
+      setResults([])
+      setScore(0)
+      setSearchMessage('Ricerca non completata.')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  async function loadMoreResults() {
+    if (!lastRagQuery || searching || loadingMore || ragOffset >= ragTotal) return
+    setLoadingMore(true)
+    try {
+      const response = await fetch('/api/rag/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: lastRagQuery,
+          limit: 5,
+          offset: ragOffset
+        })
+      })
+      if (!response.ok) throw new Error(`RAG request failed: ${response.status}`)
+      const result = await response.json() as RagResponse
+      setResults((current) => [...current, ...result.matchedFacts])
+      setCitations((current) => [...current, ...result.citations])
+      setRagOffset(result.offset + result.matchedFacts.length)
+      setRagTotal(result.total)
+      setScore((current) => current + result.score)
+      setSearchMessage(
+        `${Math.min(ragOffset + result.matchedFacts.length, result.total)} evidenze mostrate su ${result.total}.`
+      )
+    } catch (caught) {
+      setSearchMessage(caught instanceof Error
+        ? caught.message
+        : 'Impossibile caricare altri risultati')
+    } finally {
+      setLoadingMore(false)
     }
   }
 
@@ -1782,13 +2823,51 @@ function RagChat() {
           {messages.length === 0 && <p className="empty">Ask about business rules, DB2 lineage or end-to-end flows.</p>}
         </div>
         <form className="chat-form" onSubmit={submit}>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ask about the legacy system..." />
-          <button type="submit">Ask</button>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Ask about the legacy system..."
+            disabled={searching}
+          />
+          <button type="submit" disabled={searching}>
+            {searching ? 'Ricerca…' : 'Ask'}
+          </button>
         </form>
       </div>
       <aside className="panel citations">
-        <p className="eyebrow">MANDATORY SOURCES</p>
-        <h2>Citations</h2>
+        <p className="eyebrow">SEARCH EVIDENCE</p>
+        <h2>{searching ? 'Ricerca in corso…' : `Risultati ${results.length > 0 ? `(${results.length})` : ''}`}</h2>
+        {searchMessage && (
+          <div className={`rag-search-status ${searching ? 'searching' : ''}`}>
+            {searching && <span className="rag-spinner" aria-hidden="true" />}
+            {searchMessage}
+          </div>
+        )}
+        {results.length > 0 && (
+          <div className="rag-results">
+            {results.map((fact, index) => (
+              <details key={index} open={index === 0}>
+                <summary>Match {index + 1}</summary>
+                <pre>{fact}</pre>
+              </details>
+            ))}
+            <small className="rag-score">Score: {score.toLocaleString()}</small>
+            {ragOffset < ragTotal && (
+              <button
+                className="rag-more-button"
+                type="button"
+                disabled={loadingMore || searching}
+                onClick={() => void loadMoreResults()}
+              >
+                {loadingMore
+                  ? 'Caricamento…'
+                  : `Mostra altri ${Math.min(5, ragTotal - ragOffset)} risultati`}
+              </button>
+            )}
+          </div>
+        )}
+        <p className="eyebrow citations-heading">MANDATORY SOURCES</p>
+        <h3>Citazioni</h3>
         {citations.map((citation, index) => (
           <article key={index}>
             {citation.sourceFile && <strong>{citation.sourceFile}</strong>}

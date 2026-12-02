@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 class SemanticTriageAndCacheTest {
     @TempDir
@@ -100,5 +101,24 @@ class SemanticTriageAndCacheTest {
         assertTrue(selected.getFirst().domain().equals("ACC"));
         assertTrue(selected.getFirst().methodName().equals("validate"));
         assertTrue(service.domains(root).size() == 2);
+    }
+
+    @Test
+    void serializesUnstructuredModelResponseAsValidJson() throws Exception {
+        var method = SemanticTriageAndCache.class.getDeclaredMethod(
+                "toFindingJson", SemanticFindingArtifact.class);
+        method.setAccessible(true);
+        SemanticFindingArtifact finding = new SemanticFindingArtifact(
+                "key", "model", "A.java", "A", "run", 10,
+                "COMPLEXITY", "SUCCEEDED",
+                "The model said \"quoted value\"\\nwith \\\\ slash",
+                "2026-12-01T00:00:00Z");
+
+        String json = (String) method.invoke(null, finding);
+        var parsed = new ObjectMapper().readTree(json);
+
+        assertTrue(parsed.path("response").asText()
+                .contains("\"quoted value\""));
+        assertTrue(parsed.path("response").asText().contains("\\ slash"));
     }
 }

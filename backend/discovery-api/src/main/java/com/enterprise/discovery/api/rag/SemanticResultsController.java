@@ -53,6 +53,7 @@ public class SemanticResultsController {
         int boundedLimit = Math.max(1, Math.min(limit, 500));
         List<Map<String, Object>> matches = new ArrayList<>();
         Map<String, Long> scopes = new LinkedHashMap<>();
+        long malformedLines = 0;
         if (Files.isDirectory(inputDirectory)) {
             try (var paths = Files.walk(inputDirectory)) {
                 for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
@@ -67,8 +68,13 @@ public class SemanticResultsController {
                         String line;
                         while ((line = reader.readLine()) != null) {
                             if (line.isBlank()) continue;
-                            Map<String, Object> finding =
-                                    objectMapper.readValue(line, MAP_TYPE);
+                            Map<String, Object> finding;
+                            try {
+                                finding = objectMapper.readValue(line, MAP_TYPE);
+                            } catch (IOException exception) {
+                                malformedLines++;
+                                continue;
+                            }
                             enrich(finding, scope);
                             scopes.merge(scope, 1L, Long::sum);
                             if (matches(finding, domain, module, packagePrefix,
@@ -97,6 +103,7 @@ public class SemanticResultsController {
         response.put("limit", boundedLimit);
         response.put("items", page);
         response.put("scopes", scopes);
+        response.put("malformedLines", malformedLines);
         response.put("domains", matches.stream()
                 .map(item -> String.valueOf(item.get("domain")))
                 .filter(value -> !value.isBlank())

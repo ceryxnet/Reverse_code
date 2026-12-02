@@ -52,9 +52,6 @@ public final class SourceDiscoveryScanner {
                 if (isExcluded(repositoryRoot, file)) return FileVisitResult.CONTINUE;
                 String relative = repositoryRoot.relativize(file).toString().replace('\\', '/');
                 SourceType type = classify(file);
-                if (type == SourceType.OTHER && !isInventoryExtension(file)) {
-                    return FileVisitResult.CONTINUE;
-                }
                 String sha256 = Sha256.hash(file);
                 LocMetrics loc = locMetrics(file, type);
                 EarMembership membership = earMembership(repositoryRoot, file);
@@ -212,15 +209,30 @@ public final class SourceDiscoveryScanner {
         if (name.endsWith(".war")) return SourceType.WAR;
         if (name.endsWith(".jar")) return SourceType.JAR;
         if (name.endsWith(".properties")) return SourceType.PROPERTIES;
+        if (name.endsWith(".jrxml")) return SourceType.REPORT_TEMPLATE;
+        if (name.endsWith(".jasper")) return SourceType.REPORT_COMPILED;
+        if (name.endsWith(".js") || name.endsWith(".css")
+                || name.endsWith(".scss") || name.endsWith(".less")
+                || name.endsWith(".html") || name.endsWith(".htm")) {
+            return SourceType.WEB_ASSET;
+        }
+        if (name.endsWith(".png") || name.endsWith(".jpg")
+                || name.endsWith(".jpeg") || name.endsWith(".gif")
+                || name.endsWith(".ico") || name.endsWith(".svg")
+                || name.endsWith(".bmp")) {
+            return SourceType.IMAGE;
+        }
+        if (name.endsWith(".pdf") || name.endsWith(".doc")
+                || name.endsWith(".docx") || name.endsWith(".xls")
+                || name.endsWith(".xlsx") || name.endsWith(".odt")) {
+            return SourceType.DOCUMENT;
+        }
+        if (name.endsWith(".ttf") || name.endsWith(".ttc")
+                || name.endsWith(".otf") || name.endsWith(".woff")
+                || name.endsWith(".woff2")) {
+            return SourceType.FONT;
+        }
         return SourceType.OTHER;
-    }
-
-    private boolean isInventoryExtension(Path file) {
-        String name = file.getFileName().toString().toLowerCase();
-        return name.endsWith(".xml") || name.endsWith(".properties")
-                || name.endsWith(".sql") || name.endsWith(".ddl")
-                || name.endsWith(".ear") || name.endsWith(".war")
-                || name.endsWith(".jar");
     }
 
     private boolean isExcluded(Path root, Path file) {
@@ -254,7 +266,9 @@ public final class SourceDiscoveryScanner {
 
     private LocMetrics locMetrics(Path file, SourceType type) throws IOException {
         if (type == SourceType.EAR || type == SourceType.WAR || type == SourceType.JAR
-                || type == SourceType.OTHER) {
+                || type == SourceType.REPORT_COMPILED
+                || type == SourceType.IMAGE || type == SourceType.DOCUMENT
+                || type == SourceType.FONT || type == SourceType.OTHER) {
             return new LocMetrics(0, 0, 0);
         }
         long total = 0;

@@ -569,6 +569,19 @@ curl -fsS -X POST \
 
 Gli output includono Markdown, AsciiDoc, HTML, Mermaid, PlantUML, Draw.io e gli eventuali contratti OpenAPI/AsyncAPI.
 
+### Viste web Modernization & DDD e Documentation
+
+- **Modernization & DDD** presenta gli artefatti per bounded context, con filtri
+  dominio, tipo e ricerca. Il pannello analista mostra aggregati, command,
+  eventi, evidenze legacy e link tecnologici.
+- **Documentation** raggruppa gli output in Documentation, Architecture, API
+  Contracts, Diagrams e Site. Selezionando un file viene mostrato il contenuto
+  completo in anteprima.
+
+Le viste leggono gli artefatti direttamente da
+`/app/rag-output/modernization/` e
+`/app/rag-output/generated-documentation/`.
+
 Su host, con il mount consigliato, i risultati sono in:
 
 ```text
@@ -606,6 +619,39 @@ Dopo aver generato i JSONL, aprire o aggiornare <http://localhost:5173>. Le sezi
 - DB2 Lineage;
 - EJB Catalog;
 - RAG Chat.
+
+### E2E Flow Viewer
+
+E2E Flow Viewer usa caricamento paginato: mostra al massimo 100 flussi per
+pagina invece di renderizzare l'intero catalogo. Sono disponibili dropdown per
+action, servizio EJB/Spring, tabella DB2 e stato risolto/irrisolto, oltre alla
+ricerca libera su action, servizio, DAO e tabella.
+
+### Business Rules
+
+Le regole business sono memorizzate come record `BUSINESS_CONCEPT` con
+`conceptKind=BUSINESS_RULE`. La pagina filtra questo sotto-tipo dal catalogo,
+mostra area funzionale, descrizione ed evidenze sorgente e consente l'aggiorna-
+mento senza rigenerare le pipeline. Se il catalogo è vuoto, eseguire almeno una
+estrazione semantica riuscita e poi **Business discovery**.
+
+### Source Explorer
+
+Source Explorer mostra tutti i file inventariati del repository legacy, non solo
+i primi fatti JSONL. I file sono paginati e filtrabili per tipo:
+
+- Java/JSP/XML/properties/SQL;
+- template e report compilati;
+- asset web;
+- immagini;
+- documenti;
+- font;
+- altri formati.
+
+È possibile cercare nel percorso, cambiare pagina e aprire il contenuto di un
+file in una finestra modale. L'anteprima è limitata a 2 MiB; immagini, report
+compilati e altri binari vengono riconosciuti senza essere renderizzati come
+testo. I path assoluti e i path con `../` sono rifiutati dal backend.
 
 ### Knowledge Graph interrogabile
 
@@ -675,6 +721,10 @@ Le risposte includono:
 - riferimenti a file e riga Java;
 - oggetti DB2 e identificativi di regola, quando presenti.
 
+La pagina RAG mostra inizialmente i primi 5 risultati. Il pulsante **Mostra
+altri** carica ulteriori gruppi da 5 mantenendo ranking, citazioni e score
+complessivo; il totale disponibile è indicato nel messaggio di ricerca.
+
 ---
 
 ## 10. Riesecuzione incrementale
@@ -721,6 +771,10 @@ Esempio minimo dopo una modifica Java:
 | Catalogo AI | GET | `/api/pipelines/semantic-domains` | `repository` |
 | Candidati AI | GET | `/api/pipelines/semantic-candidates` | `domain`, `module`, `packagePrefix`, `triageReason`, `sourceFile`, `methodName`, `line`, `offset`, `limit` |
 | Output AI | GET | `/api/semantic-results` | `domain`, `module`, `packagePrefix`, `q`, `offset`, `limit` |
+| Job AI corrente | GET | `/api/pipelines/semantic-extraction/jobs/current` | nessuno |
+| Avvio job AI | POST | `/api/pipelines/semantic-extraction/jobs` | parametri di semantic extraction |
+| Stato job AI | GET | `/api/pipelines/semantic-extraction/jobs/{id}` | id job |
+| Interruzione job AI | DELETE | `/api/pipelines/semantic-extraction/jobs/{id}` | id job |
 | Business | POST | `/api/pipelines/business-discovery` | `pipelineOutputDirectory`, `output` |
 | Modello agnostico | POST | `/api/pipelines/technology-agnostic-model` | `pipelineOutputDirectory`, `output` |
 | DDD | POST | `/api/pipelines/modernization-ddd` | `pipelineOutputDirectory`, `outputDirectory` |
@@ -878,12 +932,28 @@ dei pacchetti.
 2. selezionare **Pipeline Runner**;
 3. inserire il percorso del repository visibile dal backend;
 4. inserire la directory output;
-5. usare **Esegui pipeline Nodo 1** per tutte le fasi locali/deterministiche;
-6. usare separatamente **Esegui estrazione semantica AI** dopo avere inserito
-   l'URL del Nodo AI.
+5. nel pannello superiore usare **Esegui pipeline Nodo 1** per tutte le fasi
+   locali/deterministiche;
+6. nel pannello inferiore usare **Esegui estrazione semantica AI** dopo avere
+   inserito l'URL del Nodo AI.
 
 Le due azioni sono indipendenti: il Nodo 1 non chiama il Nodo AI e può essere
 eseguito anche quando il secondo nodo è spento.
+
+L'esecuzione semantica viene registrata sul backend come job server-side. Se si
+esce dal Pipeline Runner e si rientra, la pagina interroga il job corrente e
+riattiva automaticamente il blocco e l'avanzamento. Un secondo avvio restituisce
+HTTP 409 finché il job è `QUEUED`, `RUNNING` o `CANCELLING`.
+
+Il pulsante **Interrompi estrazione AI** imposta la cancellazione cooperativa:
+il job si interrompe tra la scansione dei candidati, tra un'inferenza e la
+successiva o durante una richiesta HTTP interrotta. Gli output già completati
+restano disponibili.
+
+Il pulsante **Carica domini e moduli** salva il catalogo in `sessionStorage`:
+domini e moduli restano quindi disponibili durante la sessione di lavoro anche
+cambiando pagina nell'applicazione o aggiornando il componente. Il catalogo non
+viene riutilizzato automaticamente per un percorso repository diverso.
 
 Con l'avvio Linux predefinito usare:
 

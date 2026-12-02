@@ -90,4 +90,49 @@ class StrutsXmlAndJspParserTest {
         assertEquals(0, summary.parseFailures());
         assertEquals(2, summary.xmlFiles() + summary.jspFiles());
     }
+
+    @Test
+    void parsesServletsFromDeploymentDescriptorAndAnnotations() throws Exception {
+        Path root = tempDir.resolve("servlets");
+        Path java = root.resolve("src/com/example/AccountServlet.java");
+        Files.createDirectories(java.getParent());
+        Files.writeString(root.resolve("web.xml"),
+                """
+                <web-app>
+                  <servlet>
+                    <servlet-name>StatusServlet</servlet-name>
+                    <servlet-class>com.example.StatusServlet</servlet-class>
+                    <load-on-startup>1</load-on-startup>
+                  </servlet>
+                  <servlet-mapping>
+                    <servlet-name>StatusServlet</servlet-name>
+                    <url-pattern>/status</url-pattern>
+                  </servlet-mapping>
+                </web-app>
+                """, StandardCharsets.UTF_8);
+        Files.writeString(java,
+                """
+                package com.example;
+                import javax.servlet.annotation.WebServlet;
+                import javax.servlet.http.HttpServlet;
+                @WebServlet(name = "AccountServlet", urlPatterns = {"/accounts", "/account/*"})
+                public class AccountServlet extends HttpServlet {
+                  protected void doGet(Object request, Object response) {}
+                  public void init() {}
+                }
+                """, StandardCharsets.UTF_8);
+
+        WebDiscoverySummary summary = new StrutsXmlAndJspParser(new ObjectMapper())
+                .parseBatch(List.of(root.resolve("web.xml"), java),
+                        root, tempDir.resolve("servlets.jsonl"));
+
+        assertEquals(2, summary.servlets());
+        assertEquals(0, summary.parseFailures());
+        String jsonl = Files.readString(tempDir.resolve("servlets.jsonl"));
+        assertTrue(jsonl.contains("\"servletClass\":\"com.example.StatusServlet\""));
+        assertTrue(jsonl.contains("\"urlPatterns\":[\"/status\"]"));
+        assertTrue(jsonl.contains("\"declarationType\":\"ANNOTATION\""));
+        assertTrue(jsonl.contains("\"urlPatterns\":[\"/accounts\",\"/account/*\"]"));
+        assertTrue(jsonl.contains("\"lifecycleMethods\":[\"doGet\",\"init\"]"));
+    }
 }
