@@ -15,7 +15,7 @@ La piattaforma è composta da:
 | Componente | Tecnologia | Porta predefinita |
 |---|---|---:|
 | Frontend web | React, Vite, Nginx | `5173` |
-| API e pipeline | Java 21, Spring Boot 3 | `8081` |
+| API e pipeline | Java 25, Spring Boot 3 | `8081` |
 | PostgreSQL/pgvector | PostgreSQL locale | `5432` |
 | Neo4j | Neo4j 5 Community | `7474`/`7687` |
 | Nodo AI opzionale | Ollama/llama.cpp compatibile | `11434` |
@@ -45,7 +45,7 @@ docker compose version
 
 Installare:
 
-1. JDK 21;
+1. JDK 25;
 2. Maven 3.9 o successivo;
 3. Node.js e npm;
 4. PostgreSQL locale con pgvector e Docker per Neo4j, oppure servizi equivalenti già disponibili.
@@ -59,7 +59,7 @@ node --version
 npm --version
 ```
 
-> Il backend è compilato con `maven.compiler.release=21`. Una JVM precedente a 21 non è sufficiente.
+> Il backend è compilato con `maven.compiler.release=25`. Una JVM precedente a 25 non è sufficiente.
 
 ---
 
@@ -862,7 +862,7 @@ Questi punti sono importanti per usare correttamente la piattaforma:
 
 Prima di avviare un'analisi:
 
-- [ ] JDK 21 o Docker disponibile;
+- [ ] JDK 25 o Docker disponibile;
 - [ ] PostgreSQL avviato;
 - [ ] Neo4j avviato se serve il graph loading;
 - [ ] password locali configurate;
@@ -903,7 +903,7 @@ Lo script termina correttamente solo dopo aver verificato che
 ### Windows
 
 Lo script PowerShell configura l'applicazione **localmente**, senza Docker.
-Verifica o installa Java 21, Maven, Node.js e PostgreSQL; scarica inoltre
+Verifica o installa Java 25, Maven, Node.js e PostgreSQL; scarica inoltre
 Neo4j Community nel percorso `.runtime/`.
 
 Eseguire PowerShell dalla radice del progetto:

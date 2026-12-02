@@ -1,10 +1,10 @@
 # Copilot Repository Instructions
 
 - Treat this repository as an enterprise, offline-first Java legacy discovery platform.
-- Use Java 21 language and APIs; set `<maven.compiler.release>21</maven.compiler.release>`.
+- Use Java 25 language and APIs; set `<maven.compiler.release>25</maven.compiler.release>`.
 - Use Spring Boot 3 for the Node 1 orchestrator and REST API. Prefer constructor injection and immutable configuration records.
 - Organize code in Maven modules; keep pipeline orchestration independent from parser implementations.
-- Preserve Java 6 source compatibility when implementing legacy source parsing. Never infer Java 6 semantics from Java 21 compilation alone.
+- Preserve Java 6 source compatibility when implementing legacy source parsing. Parser language-level compatibility is parser-only; never infer legacy parser semantics from Java 25 compilation.
 - IBM DB2 support is mandatory: account for DB2 SQL PL, catalog views (`SYSCAT.*`), `WITH UR`, `FETCH FIRST N ROWS ONLY`, `MERGE`, `VALUES`, and `CALL schema.proc(?)`.
 - Every pipeline must be idempotent and resumable using source/content SHA-256 keys and durable checkpoints.
 - Never load a 5M LOC corpus into memory at once. Stream files and JSONL, process in bounded batches, and direct bulk results to PostgreSQL or JSONL.
