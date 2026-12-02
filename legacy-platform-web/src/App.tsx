@@ -37,6 +37,19 @@ type Fact = {
   servletClass?: string
   urlPatterns?: string[]
   lifecycleMethods?: string[]
+  repository?: string
+  entryType?: string
+  entryName?: string
+  entryClass?: string
+  objectFunction?: string
+  objectName?: string
+  functionCode?: string
+  resolutionKind?: string
+  resolutionKey?: string
+  declaringType?: string
+  declaringMethod?: string
+  line?: number
+  callPath?: string[]
   ejbBean?: string
   springBean?: string
   daoMethod?: string
@@ -922,17 +935,21 @@ function radialPosition(index: number, total: number, radiusX: number, radiusY: 
 }
 
 function FlowViewer() {
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [repository, setRepository] = useState('')
   const [query, setQuery] = useState('')
   const [action, setAction] = useState('')
   const [service, setService] = useState('')
   const [table, setTable] = useState('')
   const [status, setStatus] = useState('')
+  const [objectFunction, setObjectFunction] = useState('')
   const [page, setPage] = useState(0)
   const [flows, setFlows] = useState<Fact[]>([])
   const [total, setTotal] = useState(0)
   const [actions, setActions] = useState<string[]>([])
   const [services, setServices] = useState<string[]>([])
   const [tables, setTables] = useState<string[]>([])
+  const [objectFunctions, setObjectFunctions] = useState<string[]>([])
   const [resolved, setResolved] = useState(0)
   const [unresolved, setUnresolved] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -942,11 +959,13 @@ function FlowViewer() {
     setLoading(true)
     setLoadError('')
     const params = new URLSearchParams({
+      repository,
       q: query,
       action,
       service,
       table,
       status,
+      objectFunction,
       offset: String(nextPage * 100),
       limit: '100',
       t: Date.now().toString()
@@ -957,6 +976,7 @@ function FlowViewer() {
       actions: string[]
       services: string[]
       tables: string[]
+      objectFunctions: string[]
       resolved: number
       unresolved: number
     }>(`/api/e2e-flows?${params}`)
@@ -966,6 +986,7 @@ function FlowViewer() {
         setActions(result.actions)
         setServices(result.services)
         setTables(result.tables)
+        setObjectFunctions(result.objectFunctions)
         setResolved(result.resolved)
         setUnresolved(result.unresolved)
       })
@@ -978,8 +999,28 @@ function FlowViewer() {
   }
 
   useEffect(() => {
-    void loadFlows(0)
+    const loadRepositories = async () => {
+      try {
+        const result = await getJson<{ repositories: RepositoryOption[] }>(
+          '/api/pipelines/repositories'
+        )
+        setRepositories(result.repositories)
+        setRepository(result.repositories[0]?.name ?? '')
+      } catch (caught) {
+        setLoadError(caught instanceof Error
+          ? caught.message
+          : 'Impossibile caricare i repository')
+        setLoading(false)
+      }
+    }
+    void loadRepositories()
   }, [])
+
+  useEffect(() => {
+    if (!repository) return
+    setPage(0)
+    void loadFlows(0)
+  }, [repository])
 
   const pages = Math.max(1, Math.ceil(total / 100))
 
@@ -1000,6 +1041,14 @@ function FlowViewer() {
         </div>
       </div>
       <div className="flow-filters">
+        <select value={repository} onChange={(event) =>
+          setRepository(event.target.value)
+        }>
+          <option value="">Seleziona repository</option>
+          {repositories.map((item) => (
+            <option key={item.name} value={item.name}>{item.name}</option>
+          ))}
+        </select>
         <input
           className="search"
           value={query}
@@ -1023,16 +1072,41 @@ function FlowViewer() {
           <option value="resolved">Risolti ({resolved})</option>
           <option value="unresolved">Irrisolti ({unresolved})</option>
         </select>
+        <select value={objectFunction}
+          onChange={(event) => setObjectFunction(event.target.value)}>
+          <option value="">Tutti gli oggetto-funzione ({objectFunctions.length})</option>
+          {objectFunctions.map((value) => (
+            <option key={value} value={value}>{value}</option>
+          ))}
+        </select>
         <button className="run-button" type="button" onClick={() => {
           setPage(0)
           void loadFlows(0)
-        }} disabled={loading}>
+        }} disabled={loading || !repository}>
           Applica filtri
         </button>
       </div>
       {loadError && <div className="runner-error">{loadError}</div>}
       {flows.map((flow, index) => (
         <div className="flow-card" key={index}>
+          {flow.objectFunction ? (
+            <>
+              <span title={flow.entryClass}>
+                {flow.entryType === 'SERVLET' ? 'Servlet ' : 'Struts '}
+                {flow.entryName || flow.entryClass || 'Unresolved entry point'}
+              </span>
+              <b>→</b>
+              <span>{flow.callPath?.slice(-2, -1)[0] || flow.declaringMethod || 'Unresolved call'}</span>
+              <b>→</b>
+              <span className="object-function">{flow.objectFunction}</span>
+              <b>→</b>
+              <span>{flow.declaringType || 'Unresolved backend'}</span>
+              <small>
+                {flow.resolutionKind || 'UNKNOWN'} · {flow.sourceFile}:{flow.line}
+              </small>
+            </>
+          ) : (
+            <>
           <span title={flow.actionType}>
             {flow.presentationType === 'SERVLET' ? 'Servlet ' : 'Struts '}
             {flow.strutsAction || flow.servletName || 'Unresolved entry point'}
@@ -1047,6 +1121,8 @@ function FlowViewer() {
             {flow.actionType || 'Entry point type unresolved'}
             {flow.transactionInfo ? ` · ${flow.transactionInfo}` : ''}
           </small>
+            </>
+          )}
         </div>
       ))}
       {!loading && flows.length === 0 && !loadError && (
@@ -1404,6 +1480,15 @@ const pipelineSteps: PipelineStep[] = [
     params: (repository, output) => new URLSearchParams({
       repository,
       output: `${output}/callgraph-output.jsonl`
+    })
+  },
+  {
+    label: 'Object-function flows',
+    endpoint: '/api/pipelines/object-function-flows',
+    params: (repository, output) => new URLSearchParams({
+      repository,
+      webOutput: `${output}/struts-output.jsonl`,
+      output: `${output}/object-function-flow-output.jsonl`
     })
   },
   {

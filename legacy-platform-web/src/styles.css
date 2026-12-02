@@ -120,6 +120,7 @@ td { color: #bed0d8; }
 .flow-card span { text-align: center; border-radius: 7px; background: #10283d; border: 1px solid #225268; padding: 12px 6px; }
 .flow-card b { color: #20c4d8; text-align: center; }
 .flow-card small { grid-column: 1 / -1; color: #78909d; margin-top: 10px; }
+.flow-card .object-function { color: #20c4d8; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .flow-viewer { overflow: hidden; }
 .flow-filters { display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(4, minmax(150px, 1fr)) 120px; gap: 10px; padding: 14px 20px; border-bottom: 1px solid #18364a; }
 .flow-filters input, .flow-filters select { min-width: 0; border: 1px solid #1d4659; border-radius: 7px; background: #091725; color: #dceaf0; padding: 10px; outline: none; }
@@ -168,6 +169,8 @@ td { color: #bed0d8; }
 .secondary-button:disabled { cursor: wait; opacity: .55; }
 .runner-form { display: grid; gap: 16px; padding: 20px; }
 .runner-form label { display: grid; gap: 8px; color: #aac0ca; font-size: 12px; }
+.runner-form select { border: 1px solid #1d4659; background: #0d2232; color: #dceaf0; border-radius: 7px; padding: 11px 12px; width: 100%; }
+.runner-form select option { background: #0d2232; color: #dceaf0; }
 .tooltip-label { position: relative; display: inline-flex; align-items: center; gap: 6px; width: fit-content; outline: none; }
 .tooltip-icon { width: 15px; height: 15px; border: 1px solid #357086; border-radius: 50%; display: inline-grid; place-items: center; color: #78d1df; font-size: 10px; font-weight: 800; cursor: help; }
 .tooltip-label::after { content: attr(data-tooltip); position: absolute; z-index: 50; left: 0; top: calc(100% + 8px); width: 270px; padding: 9px 10px; border: 1px solid #2b5b70; border-radius: 7px; background: #071522; color: #c9dbe3; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); font-size: 11px; font-weight: 400; line-height: 1.45; opacity: 0; visibility: hidden; transform: translateY(-3px); transition: opacity .12s ease, transform .12s ease; pointer-events: none; }
@@ -251,13 +254,6 @@ td { color: #bed0d8; }
 .modernization-search, .documentation-filters { display: grid; grid-template-columns: 220px 1fr 120px; gap: 10px; padding: 14px 18px; }
 .modernization-search select, .documentation-filters select, .documentation-filters input { border: 1px solid #1d4659; border-radius: 7px; background: #091725; color: #dceaf0; padding: 10px; }
 
-select, .source-filters select, .knowledge-toolbar select,
-.flow-filters select, .ai-scope select, .semantic-filter-grid select,
-.modernization-search select, .documentation-filters select {
-  background: #f3f7f8;
-  color: #000;
-}
-select option { background: #fff; color: #000; }
 .modernization-workspace, .documentation-workspace { display: grid; grid-template-columns: minmax(440px, 1fr) minmax(360px, .85fr); gap: 18px; }
 .modernization-cards { padding: 14px; display: grid; grid-template-columns: repeat(2, minmax(220px, 1fr)); gap: 10px; max-height: 720px; overflow: auto; }
 .modernization-card { border: 1px solid #18364a; border-radius: 9px; background: #091725; color: #c9dbe3; padding: 13px; text-align: left; cursor: pointer; display: grid; gap: 7px; }

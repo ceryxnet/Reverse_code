@@ -19,6 +19,8 @@ import com.enterprise.discovery.parser.java.callgraph.CallGraphParser;
 import com.enterprise.discovery.parser.java.callgraph.CallGraphSummary;
 import com.enterprise.discovery.parser.java.flow.EndToEndFlowCorrelator;
 import com.enterprise.discovery.parser.java.flow.EndToEndFlowSummary;
+import com.enterprise.discovery.parser.java.flow.ObjectFunctionFlowExtractor;
+import com.enterprise.discovery.parser.java.flow.ObjectFunctionFlowSummary;
 import com.enterprise.discovery.parser.java.knowledge.Neo4jBatchBuilder;
 import com.enterprise.discovery.parser.java.knowledge.Neo4jBatchSummary;
 import com.enterprise.discovery.parser.java.semantic.SemanticTriageAndCache;
@@ -268,6 +270,16 @@ public class PipelineController {
             throws Exception {
         return new EndToEndFlowCorrelator().correlate(
                 Path.of(pipelineOutputDirectory), Path.of(output));
+    }
+
+    @PostMapping("/object-function-flows")
+    public ObjectFunctionFlowSummary objectFunctionFlows(
+            @RequestParam String repository,
+            @RequestParam String webOutput,
+            @RequestParam(defaultValue = "object-function-flow-output.jsonl")
+            String output) throws IOException {
+        return new ObjectFunctionFlowExtractor().extract(
+                Path.of(repository), Path.of(webOutput), Path.of(output));
     }
 
     @PostMapping("/knowledge-graph")
