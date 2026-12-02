@@ -116,10 +116,10 @@ td { color: #bed0d8; }
 .graph-details dl div { border-bottom: 1px solid #18364a; padding: 9px 0; }
 .graph-details dt { color: #7894a3; font-size: 10px; text-transform: uppercase; }
 .graph-details dd { color: #bed0d8; font-family: ui-monospace, monospace; font-size: 11px; margin: 4px 0 0; overflow-wrap: anywhere; }
-.flow-card { margin: 16px 20px; border: 1px solid #1b4658; background: #0a1a28; border-radius: 9px; padding: 18px; display: grid; grid-template-columns: 1fr 20px 1fr 20px 1fr 20px 1fr; align-items: center; }
-.flow-card span { text-align: center; border-radius: 7px; background: #10283d; border: 1px solid #225268; padding: 12px 6px; }
-.flow-card b { color: #20c4d8; text-align: center; }
-.flow-card small { grid-column: 1 / -1; color: #78909d; margin-top: 10px; }
+.flow-card { margin: 16px 20px; border: 1px solid #1b4658; background: #0a1a28; border-radius: 9px; padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr) 28px minmax(0, 1fr) 28px minmax(0, 1fr); align-items: stretch; }
+.flow-card span { min-width: 0; min-height: 72px; height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; border-radius: 7px; background: #10283d; border: 1px solid #225268; padding: 12px 8px; }
+.flow-card b { display: flex; align-items: center; justify-content: center; min-width: 28px; color: #20c4d8; text-align: center; }
+.flow-card small { grid-column: 1 / -1; color: #78909d; margin-top: 10px; text-align: center; overflow-wrap: anywhere; }
 .flow-card .object-function { color: #20c4d8; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .flow-viewer { overflow: hidden; }
 .flow-filters { display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(4, minmax(150px, 1fr)) 120px; gap: 10px; padding: 14px 20px; border-bottom: 1px solid #18364a; }
@@ -298,6 +298,9 @@ td { color: #bed0d8; }
   .ai-scope-header { align-items: stretch; flex-direction: column; }
   .ai-model-picker { grid-template-columns: 1fr; }
   .flow-filters { grid-template-columns: 1fr 1fr; }
+  .flow-card { grid-template-columns: 1fr; }
+  .flow-card b { min-height: 28px; transform: rotate(90deg); }
+  .flow-card span { min-height: 64px; }
   .modernization-workspace, .documentation-workspace { grid-template-columns: 1fr; }
   .modernization-cards { grid-template-columns: 1fr; }
   .modernization-search, .documentation-filters { grid-template-columns: 1fr; }

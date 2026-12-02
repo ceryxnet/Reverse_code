@@ -3,23 +3,27 @@ package com.enterprise.discovery.api.rag;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 @RestController
 @RequestMapping("/api/semantic-results")
@@ -33,12 +37,13 @@ public class SemanticResultsController {
     public SemanticResultsController(
             @Value("${discovery.rag.input-directory:./rag-output}") String inputDirectory,
             ObjectMapper objectMapper) {
-        this.inputDirectory = Path.of(inputDirectory, "semantic");
+        this.inputDirectory = Path.of(inputDirectory).toAbsolutePath().normalize();
         this.objectMapper = objectMapper;
     }
 
     @GetMapping
     public Map<String, Object> results(
+            @RequestParam(defaultValue = "") String repository,
             @RequestParam(defaultValue = "") String domain,
             @RequestParam(defaultValue = "") String module,
             @RequestParam(defaultValue = "") String packagePrefix,
@@ -53,10 +58,14 @@ public class SemanticResultsController {
         int boundedLimit = Math.max(1, Math.min(limit, 500));
         List<Map<String, Object>> matches = new ArrayList<>();
         Map<String, Long> scopes = new LinkedHashMap<>();
+        Set<String> domains = new TreeSet<>();
+        Set<String> modules = new TreeSet<>();
         long malformedLines = 0;
-        if (Files.isDirectory(inputDirectory)) {
-            try (var paths = Files.walk(inputDirectory)) {
-                for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
+        Path semanticDirectory = resolveSemanticDirectory(repository);
+        if (Files.isDirectory(semanticDirectory)) {
+            try (var paths = Files.walk(semanticDirectory)) {
+                for (Path path : (Iterable<Path>) paths.filter(file ->
+                                Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
                         .filter(file -> {
                             String name = file.getFileName().toString();
                             return name.startsWith("semantic-findings")
@@ -77,6 +86,10 @@ public class SemanticResultsController {
                             }
                             enrich(finding, scope);
                             scopes.merge(scope, 1L, Long::sum);
+                            String domainValue = String.valueOf(finding.get("domain"));
+                            String moduleValue = String.valueOf(finding.get("module"));
+                            if (!domainValue.isBlank()) domains.add(domainValue);
+                            if (!moduleValue.isBlank()) modules.add(moduleValue);
                             if (matches(finding, domain, module, packagePrefix,
                                     triageReason, sourceFile, methodName,
                                     status, q)) {
@@ -93,7 +106,7 @@ public class SemanticResultsController {
                         Comparator.reverseOrder())
                 .thenComparing(finding ->
                         String.valueOf(finding.get("sourceFile"))));
-        int end = Math.min(matches.size(), boundedOffset + boundedLimit);
+        int end = (int) Math.min(matches.size(), (long) boundedOffset + boundedLimit);
         List<Map<String, Object>> page = boundedOffset >= matches.size()
                 ? List.of()
                 : matches.subList(boundedOffset, end);
@@ -104,15 +117,27 @@ public class SemanticResultsController {
         response.put("items", page);
         response.put("scopes", scopes);
         response.put("malformedLines", malformedLines);
-        response.put("domains", matches.stream()
-                .map(item -> String.valueOf(item.get("domain")))
-                .filter(value -> !value.isBlank())
-                .distinct().sorted().toList());
-        response.put("modules", matches.stream()
-                .map(item -> String.valueOf(item.get("module")))
-                .filter(value -> !value.isBlank())
-                .distinct().sorted().toList());
+        response.put("domains", domains);
+        response.put("modules", modules);
         return response;
+    }
+
+    private Path resolveSemanticDirectory(String repository) throws IOException {
+        if (repository.isBlank()) return inputDirectory.resolve("semantic");
+        Path name = Path.of(repository);
+        if (name.isAbsolute() || name.getNameCount() != 1
+                || ".".equals(repository) || "..".equals(repository)
+                || repository.contains("\\") || repository.contains("/")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Repository must be a first-level directory name");
+        }
+        Path directory = inputDirectory.resolve(repository + "_DISCOVER").resolve("semantic");
+        if (Files.exists(directory) && Files.exists(inputDirectory)
+                && !directory.toRealPath().startsWith(inputDirectory.toRealPath())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Semantic output escapes output directory");
+        }
+        return directory;
     }
 
     private static void enrich(Map<String, Object> finding, String scope) {

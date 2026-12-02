@@ -519,17 +519,20 @@ idempotentemente.
 
 ### Semantic AI Output
 
-La pagina **Semantic AI Output** naviga i risultati prodotti dalla pipeline AI,
-inclusi gli output granulari. Filtra per dominio, modulo, package, motivo di
-triage, stato, file, metodo e testo della risposta.
+La pagina **Semantic AI Output** naviga i risultati prodotti dalla pipeline AI
+per il repository selezionato, inclusi gli output granulari. Filtra per dominio,
+modulo, package, motivo di triage, stato, file, metodo e testo della risposta.
+La pipeline Nodo 1 non genera risposte AI: eseguire l'estrazione semantica AI
+per popolare questa pagina.
 
 La lista è paginata; selezionando una riga si visualizzano risposta completa,
 classe, file e riga, dominio/modulo, modello, scope e timestamp. I riferimenti
 sorgente permettono di verificare direttamente l'evidenza usata dal modello.
 
 ```text
-GET /api/semantic-results
+GET /api/semantic-results?repository=nome-repository
 ```
+Senza `repository` l'API legge il precedente percorso globale `semantic/`.
 
 ### 7.8 Business discovery
 
@@ -770,7 +773,7 @@ Esempio minimo dopo una modifica Java:
 | Estrazione AI | POST | `/api/pipelines/semantic-extraction` | `repository`, `outputDirectory`, `aiNodeUrl` |
 | Catalogo AI | GET | `/api/pipelines/semantic-domains` | `repository` |
 | Candidati AI | GET | `/api/pipelines/semantic-candidates` | `domain`, `module`, `packagePrefix`, `triageReason`, `sourceFile`, `methodName`, `line`, `offset`, `limit` |
-| Output AI | GET | `/api/semantic-results` | `domain`, `module`, `packagePrefix`, `q`, `offset`, `limit` |
+| Output AI | GET | `/api/semantic-results` | `repository`, `domain`, `module`, `packagePrefix`, `q`, `offset`, `limit` |
 | Job AI corrente | GET | `/api/pipelines/semantic-extraction/jobs/current` | nessuno |
 | Avvio job AI | POST | `/api/pipelines/semantic-extraction/jobs` | parametri di semantic extraction |
 | Stato job AI | GET | `/api/pipelines/semantic-extraction/jobs/{id}` | id job |
@@ -884,6 +887,13 @@ disponibili. Supporta sia il plugin `docker compose` sia il comando
 avvia backend, frontend e Neo4j e monta il repository sorgente nel percorso
 `/input/legacy-app`.
 
+Lo script riutilizza Docker e Compose già presenti e li installa solo se
+mancano. Su sistemi APT installa pgvector per la versione di PostgreSQL rilevata.
+Se `apt-get update` segnala
+repository non validi o chiavi mancanti, correggere la configurazione APT e
+installare le chiavi ufficiali prima di riprovare; non disabilitare la verifica
+delle firme con `trusted=yes`.
+
 ```bash
 chmod +x start-reverse-code.sh
 ./start-reverse-code.sh /percorso/assoluto/repository-legacy
@@ -899,6 +909,11 @@ ANALYSIS_OUTPUT=/percorso/output \
 
 Lo script termina correttamente solo dopo aver verificato che
 `http://localhost:8081/api/system/status` sia raggiungibile.
+
+La Executive Dashboard aggiorna le statistiche quando viene riaperta dopo
+una pipeline. Il totale comprende i record JSONL con un tipo riconosciuto;
+le evidenze sorgente sono calcolate sui primi 500 record. La prima lettura
+può richiedere più tempo per artefatti di grandi dimensioni.
 
 ### Windows
 

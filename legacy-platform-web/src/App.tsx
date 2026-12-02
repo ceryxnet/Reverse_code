@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   Controls,
@@ -62,6 +62,11 @@ type Fact = {
   raw?: string
 }
 
+type PipelineStats = {
+  jsonlFiles: number
+  facts: Record<string, number>
+}
+
 type RagCitation = {
   sourceFile?: string
   javaType?: string
@@ -123,22 +128,28 @@ function TooltipLabel({ text, description }: {
 function App() {
   const [view, setView] = useState<View>('dashboard')
   const [facts, setFacts] = useState<Fact[]>([])
-  const [stats, setStats] = useState<Record<string, number>>({})
+  const [stats, setStats] = useState<PipelineStats | null>(null)
   const [error, setError] = useState('')
+  const [statsError, setStatsError] = useState('')
 
   useEffect(() => {
-    Promise.all([
-      getJson<Fact[]>('/api/pipeline/facts?limit=500'),
-      getJson<{ facts: Record<string, number> }>('/api/pipeline/stats')
-    ]).then(([pipelineFacts, pipelineStats]) => {
-      setFacts(pipelineFacts)
-      setStats(pipelineStats.facts ?? {})
+    if (view !== 'dashboard') return
+    let disposed = false
+    setError('')
+    setStatsError('')
+    setStats(null)
+    getJson<Fact[]>('/api/pipeline/facts?limit=500').then((pipelineFacts) => {
+      if (!disposed) setFacts(pipelineFacts)
     }).catch((caught: unknown) => {
-      setError(caught instanceof Error ? caught.message : 'Unable to load pipeline facts')
+      if (!disposed) setError(caught instanceof Error ? caught.message : 'Unable to load pipeline facts')
     })
-  }, [])
-
-  const factCount = facts.length
+    getJson<PipelineStats>('/api/pipeline/stats').then((pipelineStats) => {
+      if (!disposed) setStats(pipelineStats)
+    }).catch((caught: unknown) => {
+      if (!disposed) setStatsError(caught instanceof Error ? caught.message : 'Unable to load pipeline statistics')
+    })
+    return () => { disposed = true }
+  }, [view])
 
   return (
     <div className="app-shell">
@@ -175,7 +186,7 @@ function App() {
         {error && <div className="error-banner">{error}</div>}
 
         {view === 'dashboard' && (
-          <Dashboard facts={facts} stats={stats} factCount={factCount} />
+          <Dashboard facts={facts} stats={stats} statsError={statsError} />
         )}
         {view === 'source' && <SourceExplorer />}
         {view === 'graph' && <KnowledgeGraph />}
@@ -193,20 +204,22 @@ function App() {
   )
 }
 
-function Dashboard({ facts, stats, factCount }: {
+function Dashboard({ facts, stats, statsError }: {
   facts: Fact[]
-  stats: Record<string, number>
-  factCount: number
+  stats: PipelineStats | null
+  statsError: string
 }) {
-  const kinds = Object.entries(stats).sort((a, b) => b[1] - a[1]).slice(0, 8)
+  const allKinds = Object.entries(stats?.facts ?? {}).sort((a, b) => b[1] - a[1])
+  const kinds = allKinds.slice(0, 8)
   const files = new Set(facts.map((fact) => fact.sourceFile).filter(Boolean)).size
+  const pending = statsError ? 'Unavailable' : 'Loading…'
   return (
     <div className="content-grid">
       <section className="metric-grid">
-        <Metric label="Indexed facts" value={factCount} accent="cyan" />
-        <Metric label="Source evidence" value={files} accent="amber" />
-        <Metric label="Fact types" value={kinds.length} accent="violet" />
-        <Metric label="Pipeline status" value="Active" accent="green" />
+        <Metric label="Indexed facts" value={stats ? allKinds.reduce((total, [, count]) => total + count, 0) : pending} accent="cyan" />
+        <Metric label="Source evidence (first 500 facts)" value={files} accent="amber" />
+        <Metric label="Fact types" value={stats ? allKinds.length : pending} accent="violet" />
+        <Metric label="JSONL artifacts" value={stats?.jsonlFiles ?? pending} accent="green" />
       </section>
 
       <section className="panel wide">
@@ -217,11 +230,13 @@ function Dashboard({ facts, stats, factCount }: {
           {kinds.map(([kind, count]) => (
             <div className="bar-row" key={kind}>
               <span>{kind.replaceAll('_', ' ')}</span>
-              <div className="bar-track"><div style={{ width: `${Math.max(8, count * 8)}%` }} /></div>
+              <div className="bar-track"><div style={{ width: `${Math.max(8, count / kinds[0][1] * 100)}%` }} /></div>
               <strong>{count}</strong>
             </div>
           ))}
-          {kinds.length === 0 && <p className="empty">No pipeline JSONL loaded.</p>}
+          {statsError && <p className="empty">Unable to load statistics: {statsError}</p>}
+          {!stats && !statsError && <p className="empty">Loading pipeline statistics…</p>}
+          {stats && kinds.length === 0 && <p className="empty">No pipeline JSONL loaded.</p>}
         </div>
       </section>
 
@@ -2384,6 +2399,8 @@ type SemanticResultsPage = {
 }
 
 function SemanticResults() {
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [repository, setRepository] = useState('')
   const [domain, setDomain] = useState('')
   const [moduleName, setModuleName] = useState('')
   const [packagePrefix, setPackagePrefix] = useState('')
@@ -2400,11 +2417,15 @@ function SemanticResults() {
   const [selected, setSelected] = useState<SemanticResultItem | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const requestId = useRef(0)
 
   async function load(nextPage = page) {
+    if (!repository) return
+    const currentRequest = ++requestId.current
     setLoading(true)
     setError('')
     const params = new URLSearchParams({
+      repository,
       domain,
       module: moduleName,
       packagePrefix,
@@ -2421,23 +2442,51 @@ function SemanticResults() {
       const loaded = await getJson<SemanticResultsPage>(
         `/api/semantic-results?${params}`
       )
+      if (currentRequest !== requestId.current) return
       setResult(loaded)
       setSelected((current) => current
         ? loaded.items.find((item) =>
           item.promptKey === current.promptKey) ?? loaded.items[0] ?? null
         : loaded.items[0] ?? null)
     } catch (caught) {
-      setError(caught instanceof Error
-        ? caught.message
-        : 'Unable to load semantic AI outputs')
+      if (currentRequest === requestId.current) {
+        setError(caught instanceof Error
+          ? caught.message
+          : 'Unable to load semantic AI outputs')
+      }
     } finally {
-      setLoading(false)
+      if (currentRequest === requestId.current) setLoading(false)
     }
   }
 
   useEffect(() => {
-    void load(0)
+    let disposed = false
+    getJson<{ repositories: RepositoryOption[] }>('/api/pipelines/repositories')
+      .then((loaded) => {
+        if (disposed) return
+        setRepositories(loaded.repositories)
+        if (loaded.repositories.length) setRepository(loaded.repositories[0].name)
+        else {
+          setLoading(false)
+          setError('Nessun repository disponibile nel volume sorgenti.')
+        }
+      })
+      .catch((caught: unknown) => {
+        if (disposed) return
+        setLoading(false)
+        setError(caught instanceof Error ? caught.message : 'Impossibile caricare i repository')
+      })
+    return () => { disposed = true }
   }, [])
+
+  useEffect(() => {
+    if (!repository) return
+    setPage(0)
+    setSelected(null)
+    setResult({ total: 0, offset: 0, limit: 25, items: [], scopes: {}, domains: [], modules: [] })
+    void load(0)
+    return () => { requestId.current++ }
+  }, [repository])
 
   const modules = result.modules.filter((value) =>
     !domain || value.startsWith(domain + '/')
@@ -2465,6 +2514,26 @@ function SemanticResults() {
           </button>
         </div>
         <div className="semantic-filter-grid">
+          <select
+            aria-label="Repository output semantici"
+            value={repository}
+            onChange={(event) => {
+              setDomain('')
+              setModuleName('')
+              setPackagePrefix('')
+              setTriageReason('')
+              setStatus('')
+              setSourceFile('')
+              setMethodName('')
+              setSearch('')
+              setRepository(event.target.value)
+            }}
+          >
+            <option value="" disabled>Seleziona repository</option>
+            {repositories.map((item) => (
+              <option key={item.name} value={item.name}>{item.name}</option>
+            ))}
+          </select>
           <input
             className="search"
             value={search}
@@ -2574,7 +2643,7 @@ function SemanticResults() {
                 ))}
               </tbody>
             </table>
-            {!loading && result.items.length === 0 && (
+            {!loading && !error && result.items.length === 0 && (
               <p className="empty">
                 Nessun output semantico. Esegui almeno un dominio, modulo o metodo
                 dal Pipeline Runner.
