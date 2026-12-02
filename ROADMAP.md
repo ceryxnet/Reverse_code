@@ -70,6 +70,9 @@
 - [x] Servlet discovery added for `web.xml`, servlet classes and `@WebServlet`
 - [x] Servlet URL mappings and lifecycle methods joined to service/DB2 E2E flows
 - [x] Servlet presentation entries modeled in Neo4j and identified in the E2E UI
+- [x] Pipeline Runner discovers mounted first-level repositories and isolates output
+  as `<repository>_DISCOVER`
+- [x] Source Explorer inventories and previews are isolated by repository
 
 ## Pipeline 4 - EJB & JNDI Discovery
 

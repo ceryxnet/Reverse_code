@@ -43,7 +43,9 @@ public final class SourceDiscoveryScanner {
         if (!Files.isDirectory(repositoryRoot)) {
             throw new IllegalArgumentException("Repository root is not a directory");
         }
-        Map<String, String> previous = readPreviousHashes();
+        String repositoryKey = repositoryRoot.toAbsolutePath().normalize()
+                .getFileName().toString();
+        Map<String, String> previous = readPreviousHashes(repositoryKey);
         Map<String, SourceFileRecord> current = new LinkedHashMap<>();
 
         Files.walkFileTree(repositoryRoot, new SimpleFileVisitor<>() {
@@ -73,49 +75,54 @@ public final class SourceDiscoveryScanner {
             }
         }
 
-        persistBatch(current.values());
-        markDeleted(current);
+        persistBatch(repositoryKey, current.values());
+        markDeleted(repositoryKey, current);
         writeSummary(reportPath, current);
         return summarize(current);
     }
 
-    private Map<String, String> readPreviousHashes() throws SQLException {
+    private Map<String, String> readPreviousHashes(String repositoryKey) throws SQLException {
         Map<String, String> hashes = new HashMap<>();
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "SELECT relative_path, sha256 FROM source_files");
-             ResultSet result = statement.executeQuery()) {
-            while (result.next()) {
-                hashes.put(result.getString("relative_path"), result.getString("sha256"));
+                     "SELECT relative_path, sha256 FROM source_files WHERE repository_key=?")) {
+            statement.setString(1, repositoryKey);
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    hashes.put(result.getString("relative_path"),
+                            result.getString("sha256"));
+                }
             }
         }
         return hashes;
     }
 
-    private void persistBatch(Iterable<SourceFileRecord> records) throws SQLException {
+    private void persistBatch(String repositoryKey,
+                              Iterable<SourceFileRecord> records) throws SQLException {
         List<SourceFileRecord> batch = new ArrayList<>(BATCH_SIZE);
         for (SourceFileRecord record : records) {
             batch.add(record);
             if (batch.size() == BATCH_SIZE) {
-                upsertBatch(batch);
+                upsertBatch(repositoryKey, batch);
                 batch.clear();
             }
         }
-        if (!batch.isEmpty()) upsertBatch(batch);
+        if (!batch.isEmpty()) upsertBatch(repositoryKey, batch);
     }
 
-    private void upsertBatch(List<SourceFileRecord> records) throws SQLException {
+    private void upsertBatch(String repositoryKey,
+                             List<SourceFileRecord> records) throws SQLException {
         String updateSql = """
                 UPDATE source_files SET source_type=?, module_type=?, ear_name=?,
                     sha256=?, size_bytes=?, total_lines=?, code_lines=?, comment_lines=?,
                     status=?, updated_at=CURRENT_TIMESTAMP
-                WHERE relative_path=?
+                WHERE repository_key=? AND relative_path=?
                 """;
         String insertSql = """
                 INSERT INTO source_files
-                    (relative_path, source_type, module_type, ear_name, sha256,
+                    (repository_key, relative_path, source_type, module_type, ear_name, sha256,
                      size_bytes, total_lines, code_lines, comment_lines, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
@@ -131,18 +138,20 @@ public final class SourceDiscoveryScanner {
                     update.setLong(7, record.codeLines());
                     update.setLong(8, record.commentLines());
                     update.setString(9, record.status().name());
-                    update.setString(10, record.relativePath());
+                    update.setString(10, repositoryKey);
+                    update.setString(11, record.relativePath());
                     if (update.executeUpdate() == 0) {
-                        insert.setString(1, record.relativePath());
-                        insert.setString(2, record.sourceType().name());
-                        insert.setString(3, record.moduleType().name());
-                        insert.setString(4, record.earName());
-                        insert.setString(5, record.sha256());
-                        insert.setLong(6, record.sizeBytes());
-                        insert.setLong(7, record.totalLines());
-                        insert.setLong(8, record.codeLines());
-                        insert.setLong(9, record.commentLines());
-                        insert.setString(10, record.status().name());
+                        insert.setString(1, repositoryKey);
+                        insert.setString(2, record.relativePath());
+                        insert.setString(3, record.sourceType().name());
+                        insert.setString(4, record.moduleType().name());
+                        insert.setString(5, record.earName());
+                        insert.setString(6, record.sha256());
+                        insert.setLong(7, record.sizeBytes());
+                        insert.setLong(8, record.totalLines());
+                        insert.setLong(9, record.codeLines());
+                        insert.setLong(10, record.commentLines());
+                        insert.setString(11, record.status().name());
                         insert.executeUpdate();
                     }
                 }
@@ -151,15 +160,17 @@ public final class SourceDiscoveryScanner {
         }
     }
 
-    private void markDeleted(Map<String, SourceFileRecord> current) throws SQLException {
+    private void markDeleted(String repositoryKey,
+                             Map<String, SourceFileRecord> current) throws SQLException {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(
                      "UPDATE source_files SET status='DELETED', updated_at=CURRENT_TIMESTAMP "
-                             + "WHERE relative_path=?")) {
+                             + "WHERE repository_key=? AND relative_path=?")) {
             connection.setAutoCommit(false);
             for (SourceFileRecord record : current.values()) {
                 if (record.status() != FileStatus.DELETED) continue;
-                statement.setString(1, record.relativePath());
+                statement.setString(1, repositoryKey);
+                statement.setString(2, record.relativePath());
                 statement.addBatch();
             }
             statement.executeBatch();

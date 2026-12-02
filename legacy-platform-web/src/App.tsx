@@ -298,6 +298,8 @@ type SourceContent = {
 }
 
 function SourceExplorer() {
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [repository, setRepository] = useState('')
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
   const [page, setPage] = useState(0)
@@ -311,11 +313,16 @@ function SourceExplorer() {
   const [error, setError] = useState('')
 
   async function loadFiles(nextPage = page) {
+    if (!repository) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError('')
     const params = new URLSearchParams({
       query: search,
       type,
+      repository,
       offset: String(nextPage * 100),
       limit: '100',
       t: Date.now().toString()
@@ -335,7 +342,7 @@ function SourceExplorer() {
     setLoadingContent(true)
     setError('')
     try {
-      const params = new URLSearchParams({ path: file.path })
+      const params = new URLSearchParams({ repository, path: file.path })
       setContent(await getJson<SourceContent>(`/api/source/content?${params}`))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load file content')
@@ -345,8 +352,30 @@ function SourceExplorer() {
   }
 
   useEffect(() => {
-    void loadFiles(0)
+    const loadRepositories = async () => {
+      try {
+        const result = await getJson<{ repositories: RepositoryOption[] }>(
+          '/api/pipelines/repositories'
+        )
+        setRepositories(result.repositories)
+        setRepository(result.repositories[0]?.name ?? '')
+      } catch (caught) {
+        setError(caught instanceof Error
+          ? caught.message
+          : 'Impossibile caricare i repository')
+        setLoading(false)
+      }
+    }
+    void loadRepositories()
   }, [])
+
+  useEffect(() => {
+    if (!repository) return
+    setPage(0)
+    setSelected(null)
+    setContent(null)
+    void loadFiles(0)
+  }, [repository])
 
   const pages = Math.max(1, Math.ceil(data.total / data.limit))
   return (
@@ -357,6 +386,16 @@ function SourceExplorer() {
           <h2>Repository File Explorer</h2>
         </div>
         <div className="source-filters">
+          <select
+            value={repository}
+            onChange={(event) => setRepository(event.target.value)}
+            aria-label="Repository sorgenti"
+          >
+            <option value="">Seleziona repository</option>
+            {repositories.map((item) => (
+              <option key={item.name} value={item.name}>{item.name}</option>
+            ))}
+          </select>
           <input
             className="search"
             value={search}
@@ -394,10 +433,11 @@ function SourceExplorer() {
       {error && <div className="runner-error">{error}</div>}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Tipo</th><th>Percorso</th><th>Dimensione</th><th>Righe</th><th>Stato</th><th /></tr></thead>
+          <thead><tr><th>Repository</th><th>Tipo</th><th>Percorso</th><th>Dimensione</th><th>Righe</th><th>Stato</th><th /></tr></thead>
           <tbody>
             {data.items.map((file) => (
-              <tr key={file.path}>
+              <tr key={`${repository}:${file.path}`}>
+                <td><span className="kind">{repository}</span></td>
                 <td><span className="kind">{file.type}</span></td>
                 <td className="source-path">{file.path}</td>
                 <td>{formatBytes(file.sizeBytes)}</td>
@@ -1234,6 +1274,12 @@ type PipelineRun = {
   detail?: string
 }
 
+type RepositoryOption = {
+  name: string
+  sourcePath: string
+  outputDirectory: string
+}
+
 type SemanticJob = {
   active: boolean
   id?: string
@@ -1452,10 +1498,10 @@ async function postPipeline(
 
 function PipelineRunner() {
   const [savedCatalog] = useState(readSemanticCatalogSession)
-  const [repository, setRepository] = useState(
-    savedCatalog?.repository || '/input/legacy-app'
-  )
-  const [output, setOutput] = useState('/app/rag-output')
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [repositoriesLoading, setRepositoriesLoading] = useState(true)
+  const [repository, setRepository] = useState('')
+  const [output, setOutput] = useState('')
   const [aiNodeUrl, setAiNodeUrl] = useState('http://host.docker.internal:11434')
   const [aiModels, setAiModels] = useState<string[]>([])
   const [aiModel, setAiModel] = useState('')
@@ -1480,6 +1526,45 @@ function PipelineRunner() {
   const [running, setRunning] = useState<'node1' | 'ai' | null>(null)
   const [semanticJob, setSemanticJob] = useState<SemanticJob | null>(null)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    let disposed = false
+    const loadRepositories = async () => {
+      setRepositoriesLoading(true)
+      try {
+        const result = await getJson<{ repositories: RepositoryOption[] }>(
+          '/api/pipelines/repositories'
+        )
+        if (disposed) return
+        setRepositories(result.repositories)
+        const savedName = savedCatalog?.repository
+          .replace(/[\\/]+$/, '')
+          .split(/[\\/]/)
+          .pop()
+        const selected = result.repositories.find((item) =>
+          item.sourcePath === savedCatalog?.repository || item.name === savedName
+        ) ?? result.repositories[0]
+        if (selected) {
+          setRepository(selected.sourcePath)
+          setOutput(selected.outputDirectory)
+        } else {
+          setError('Nessun repository di primo livello trovato nel volume SOURCE_REPOSITORY.')
+        }
+      } catch (caught) {
+        if (!disposed) {
+          setError(caught instanceof Error
+            ? caught.message
+            : 'Impossibile elencare i repository montati nel container')
+        }
+      } finally {
+        if (!disposed) setRepositoriesLoading(false)
+      }
+    }
+    void loadRepositories()
+    return () => {
+      disposed = true
+    }
+  }, [])
 
   function semanticScope(
       overrides: SemanticScopeInput = {}): URLSearchParams {
@@ -1506,7 +1591,7 @@ function PipelineRunner() {
       mode: 'node1' | 'ai',
       scopeOverrides: SemanticScopeInput = {}) {
     if (!repository.trim() || !output.trim()) {
-      setError('Inserire il percorso del repository e della directory output.')
+      setError('Selezionare un repository disponibile nel volume Docker.')
       return
     }
 
@@ -1783,27 +1868,40 @@ function PipelineRunner() {
         <form className="runner-form" onSubmit={(event) => event.preventDefault()}>
           <label>
             <TooltipLabel
-              text="Percorso repository visibile dal backend"
-              description="Percorso assoluto letto dal processo Java. In Docker è normalmente /input/legacy-app."
+              text="Repository montato nel backend"
+              description="Repository di primo livello individuati automaticamente nel volume Docker SOURCE_REPOSITORY."
             />
-            <input
+            <select
               value={repository}
-              onChange={(event) => setRepository(event.target.value)}
-              placeholder="/input/legacy-app oppure C:\legacy\app"
-              disabled={running !== null}
+              onChange={(event) => {
+                const selected = repositories.find(
+                  (item) => item.sourcePath === event.target.value
+                )
+                setRepository(selected?.sourcePath ?? '')
+                setOutput(selected?.outputDirectory ?? '')
+              }}
+              disabled={running !== null || repositoriesLoading}
               required
-            />
+            >
+              <option value="">
+                {repositoriesLoading
+                  ? 'Ricerca repository nel volume…'
+                  : 'Seleziona un repository'}
+              </option>
+              {repositories.map((item) => (
+                <option key={item.name} value={item.sourcePath}>{item.name}</option>
+              ))}
+            </select>
           </label>
           <label>
             <TooltipLabel
-              text="Directory output visibile dal backend"
-              description="Directory in cui vengono scritti JSONL, checkpoint, grafi e documentazione."
+              text="Directory output del repository"
+              description="Directory derivata automaticamente dal volume ANALYSIS_OUTPUT: nome repository seguito da _DISCOVER."
             />
             <input
               value={output}
-              onChange={(event) => setOutput(event.target.value)}
-              placeholder="/app/rag-output oppure C:\Reverse-Code\analysis-output"
-              disabled={running !== null}
+              placeholder="Selezionare un repository"
+              readOnly
               required
             />
           </label>
@@ -1815,7 +1913,7 @@ function PipelineRunner() {
           <button
             className="run-button"
             type="button"
-            disabled={running !== null}
+            disabled={running !== null || !repository}
             onClick={() => void executeSteps('node1')}
             title="Esegue inventario, parser, DB2, call graph, E2E, Neo4j e documentazione senza chiamare il Nodo AI."
           >
@@ -1894,7 +1992,7 @@ function PipelineRunner() {
                 className="secondary-button"
                 type="button"
                 onClick={() => void loadAiCatalog()}
-                disabled={running !== null || aiCatalogLoading}
+                disabled={running !== null || aiCatalogLoading || !repository}
                 title="Scansiona localmente i sorgenti per costruire domini, moduli e conteggi; non chiama il Nodo AI."
               >
                 {aiCatalogLoading ? 'Scansione candidati…' : 'Carica domini e moduli'}
@@ -2023,7 +2121,7 @@ function PipelineRunner() {
               className="secondary-button"
               type="button"
               onClick={() => void loadAiCandidates()}
-              disabled={running !== null || aiCatalogLoading}
+              disabled={running !== null || aiCatalogLoading || !repository}
               title="Mostra i singoli metodi che corrispondono ai filtri selezionati senza inviarli al modello AI."
             >
               Mostra candidati del filtro
@@ -2037,7 +2135,7 @@ function PipelineRunner() {
           <button
             className="run-button ai-button"
             type="button"
-            disabled={running !== null || !aiModel}
+            disabled={running !== null || !aiModel || !repository}
             onClick={() => void executeSteps('ai')}
             title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama o llama.cpp raggiungibile."
           >

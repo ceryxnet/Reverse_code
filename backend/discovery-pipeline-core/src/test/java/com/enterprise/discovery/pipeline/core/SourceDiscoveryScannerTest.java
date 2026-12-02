@@ -31,7 +31,8 @@ class SourceDiscoveryScannerTest {
             statement.execute("""
                     CREATE TABLE source_files (
                         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                        relative_path VARCHAR(2048) UNIQUE,
+                        repository_key VARCHAR(255),
+                        relative_path VARCHAR(2048),
                         source_type VARCHAR(32),
                         module_type VARCHAR(32),
                         ear_name VARCHAR(255),
@@ -42,7 +43,8 @@ class SourceDiscoveryScannerTest {
                         comment_lines BIGINT,
                         status VARCHAR(16),
                         discovered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE(repository_key, relative_path)
                     )
                     """);
         }
@@ -72,6 +74,36 @@ class SourceDiscoveryScannerTest {
                 SourceDiscoveryScanner.classify(Path.of("spec.docx")));
         assertEquals(SourceType.FONT,
                 SourceDiscoveryScanner.classify(Path.of("font.ttf")));
+    }
+
+    @Test
+    void keepsInventoriesSeparateByRepository() throws Exception {
+        Path first = tempDir.resolve("FIRST");
+        Path second = tempDir.resolve("SECOND");
+        Files.createDirectories(first);
+        Files.createDirectories(second);
+        Files.writeString(first.resolve("same.java"), "class First {}");
+        Files.writeString(second.resolve("same.java"), "class Second {}");
+        SourceDiscoveryScanner scanner =
+                new SourceDiscoveryScanner(dataSource, new ObjectMapper());
+
+        scanner.scan(first, tempDir.resolve("first.json"));
+        scanner.scan(second, tempDir.resolve("second.json"));
+
+        try (Connection connection = dataSource.getConnection();
+             var statement = connection.prepareStatement(
+                     "SELECT COUNT(*) FROM source_files WHERE repository_key = ?")) {
+            statement.setString(1, "FIRST");
+            try (var result = statement.executeQuery()) {
+                assertTrue(result.next());
+                assertEquals(1, result.getLong(1));
+            }
+            statement.setString(1, "SECOND");
+            try (var result = statement.executeQuery()) {
+                assertTrue(result.next());
+                assertEquals(1, result.getLong(1));
+            }
+        }
     }
 
     @Test

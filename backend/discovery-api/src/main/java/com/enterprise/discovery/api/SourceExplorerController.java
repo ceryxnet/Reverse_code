@@ -39,6 +39,7 @@ public class SourceExplorerController {
 
     @GetMapping("/files")
     public Map<String, Object> files(
+            @RequestParam(defaultValue = "") String repository,
             @RequestParam(defaultValue = "") String query,
             @RequestParam(defaultValue = "") String type,
             @RequestParam(defaultValue = "0") int offset,
@@ -47,10 +48,13 @@ public class SourceExplorerController {
         int boundedLimit = Math.max(1, Math.min(limit, 500));
         String search = "%" + query.trim().toLowerCase(Locale.ROOT) + "%";
         String normalizedType = type.trim().toUpperCase(Locale.ROOT);
+        String repositoryKey = resolveRepository(repository).getFileName().toString();
 
         List<Object> countParameters = new ArrayList<>();
         StringBuilder where = new StringBuilder(
-                " WHERE status <> 'DELETED' AND LOWER(relative_path) LIKE ?");
+                " WHERE repository_key = ? AND status <> 'DELETED' "
+                        + "AND LOWER(relative_path) LIKE ?");
+        countParameters.add(repositoryKey);
         countParameters.add(search);
         if (!normalizedType.isBlank() && !"ALL".equals(normalizedType)) {
             where.append(" AND source_type = ?");
@@ -80,12 +84,13 @@ public class SourceExplorerController {
         Map<String, Long> types = new LinkedHashMap<>();
         jdbcTemplate.query(
                 "SELECT source_type, COUNT(*) AS total FROM source_files "
-                        + "WHERE status <> 'DELETED' AND LOWER(relative_path) LIKE ? "
+                        + "WHERE repository_key = ? AND status <> 'DELETED' "
+                        + "AND LOWER(relative_path) LIKE ? "
                         + "GROUP BY source_type ORDER BY source_type",
                 resultSet -> {
                     types.put(resultSet.getString("source_type"),
                             resultSet.getLong("total"));
-                }, search);
+                }, repositoryKey, search);
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("total", total == null ? 0L : total);
@@ -97,8 +102,10 @@ public class SourceExplorerController {
     }
 
     @GetMapping("/content")
-    public Map<String, Object> content(@RequestParam String path) throws IOException {
-        Path file = resolve(path);
+    public Map<String, Object> content(
+            @RequestParam String repository,
+            @RequestParam String path) throws IOException {
+        Path file = resolve(resolveRepository(repository), path);
         if (!Files.isRegularFile(file)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Source file not found");
         }
@@ -142,14 +149,33 @@ public class SourceExplorerController {
                 "content", text);
     }
 
-    private Path resolve(String relativePath) {
+    private Path resolveRepository(String repository) {
+        if (repository.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Repository must be selected");
+        }
+        Path name = Path.of(repository);
+        if (name.isAbsolute() || name.getNameCount() != 1
+                || "..".equals(repository) || ".".equals(repository)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Repository must be a direct child name");
+        }
+        Path resolved = repositoryRoot.resolve(name).normalize();
+        if (!Files.isDirectory(resolved) || !resolved.startsWith(repositoryRoot)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND, "Repository not found: " + repository);
+        }
+        return resolved;
+    }
+
+    private Path resolve(Path repositoryDirectory, String relativePath) {
         Path relative = Path.of(relativePath);
         if (relative.isAbsolute()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Source path must be relative");
         }
-        Path resolved = repositoryRoot.resolve(relative).normalize();
-        if (!resolved.startsWith(repositoryRoot)) {
+        Path resolved = repositoryDirectory.resolve(relative).normalize();
+        if (!resolved.startsWith(repositoryDirectory)) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN, "Source path escapes repository root");
         }
