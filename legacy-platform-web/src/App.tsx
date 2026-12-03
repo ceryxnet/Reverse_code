@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { version as appVersion } from '../package.json'
 import {
   Background,
   Controls,
@@ -37,6 +38,19 @@ type Fact = {
   servletClass?: string
   urlPatterns?: string[]
   lifecycleMethods?: string[]
+  repository?: string
+  entryType?: string
+  entryName?: string
+  entryClass?: string
+  objectFunction?: string
+  objectName?: string
+  functionCode?: string
+  resolutionKind?: string
+  resolutionKey?: string
+  declaringType?: string
+  declaringMethod?: string
+  line?: number
+  callPath?: string[]
   ejbBean?: string
   springBean?: string
   daoMethod?: string
@@ -47,6 +61,11 @@ type Fact = {
   evidenceRefs?: string[]
   artifact?: string
   raw?: string
+}
+
+type PipelineStats = {
+  jsonlFiles: number
+  facts: Record<string, number>
 }
 
 type RagCitation = {
@@ -109,23 +128,37 @@ function TooltipLabel({ text, description }: {
 
 function App() {
   const [view, setView] = useState<View>('dashboard')
+  const [visitedViews, setVisitedViews] = useState<Set<View>>(
+    () => new Set(['dashboard'])
+  )
   const [facts, setFacts] = useState<Fact[]>([])
-  const [stats, setStats] = useState<Record<string, number>>({})
+  const [stats, setStats] = useState<PipelineStats | null>(null)
   const [error, setError] = useState('')
+  const [statsError, setStatsError] = useState('')
+
+  function navigateTo(nextView: View) {
+    setVisitedViews((current) => new Set(current).add(nextView))
+    setView(nextView)
+  }
 
   useEffect(() => {
-    Promise.all([
-      getJson<Fact[]>('/api/pipeline/facts?limit=500'),
-      getJson<{ facts: Record<string, number> }>('/api/pipeline/stats')
-    ]).then(([pipelineFacts, pipelineStats]) => {
-      setFacts(pipelineFacts)
-      setStats(pipelineStats.facts ?? {})
+    if (view !== 'dashboard') return
+    let disposed = false
+    setError('')
+    setStatsError('')
+    setStats(null)
+    getJson<Fact[]>('/api/pipeline/facts?limit=500').then((pipelineFacts) => {
+      if (!disposed) setFacts(pipelineFacts)
     }).catch((caught: unknown) => {
-      setError(caught instanceof Error ? caught.message : 'Unable to load pipeline facts')
+      if (!disposed) setError(caught instanceof Error ? caught.message : 'Unable to load pipeline facts')
     })
-  }, [])
-
-  const factCount = facts.length
+    getJson<PipelineStats>('/api/pipeline/stats').then((pipelineStats) => {
+      if (!disposed) setStats(pipelineStats)
+    }).catch((caught: unknown) => {
+      if (!disposed) setStatsError(caught instanceof Error ? caught.message : 'Unable to load pipeline statistics')
+    })
+    return () => { disposed = true }
+  }, [view])
 
   return (
     <div className="app-shell">
@@ -142,7 +175,7 @@ function App() {
             <button
               className={view === item.id ? 'nav-item active' : 'nav-item'}
               key={item.id}
-              onClick={() => setView(item.id)}
+              onClick={() => navigateTo(item.id)}
             >
               {item.label}
             </button>
@@ -156,44 +189,51 @@ function App() {
             <p className="eyebrow">NODE 1 / CORE & DATA</p>
             <h1>{navigation.find((item) => item.id === view)?.label}</h1>
           </div>
-          <div className="status"><span /> Pipeline offline ready</div>
+          <div className="topbar-info">
+            {view === 'dashboard' && (
+              <span className="app-version">Versione {appVersion}</span>
+            )}
+            <div className="status"><span /> Pipeline offline ready</div>
+          </div>
         </header>
 
         {error && <div className="error-banner">{error}</div>}
 
-        {view === 'dashboard' && (
-          <Dashboard facts={facts} stats={stats} factCount={factCount} />
-        )}
-        {view === 'source' && <SourceExplorer />}
-        {view === 'graph' && <KnowledgeGraph />}
-        {view === 'flows' && <FlowViewer />}
-        {view === 'rules' && <BusinessRules facts={facts} />}
-        {view === 'db2' && <Db2Lineage facts={facts} />}
-        {view === 'ejb' && <EjbCatalog />}
-        {view === 'analysis' && <PipelineRunner />}
-        {view === 'semantic' && <SemanticResults />}
-        {view === 'ddd' && <ModernizationView />}
-        {view === 'documentation' && <DocumentationView />}
-        {view === 'chat' && <RagChat />}
+        <div hidden={view !== 'dashboard'}>
+          <Dashboard facts={facts} stats={stats} statsError={statsError} />
+        </div>
+        {visitedViews.has('source') && <div hidden={view !== 'source'}><SourceExplorer /></div>}
+        {visitedViews.has('graph') && <div hidden={view !== 'graph'}><KnowledgeGraph /></div>}
+        {visitedViews.has('flows') && <div hidden={view !== 'flows'}><FlowViewer /></div>}
+        {visitedViews.has('rules') && <div hidden={view !== 'rules'}><BusinessRules facts={facts} /></div>}
+        {visitedViews.has('db2') && <div hidden={view !== 'db2'}><Db2Lineage facts={facts} /></div>}
+        {visitedViews.has('ejb') && <div hidden={view !== 'ejb'}><EjbCatalog /></div>}
+        {visitedViews.has('analysis') && <div hidden={view !== 'analysis'}><PipelineRunner /></div>}
+        {visitedViews.has('semantic') && <div hidden={view !== 'semantic'}><SemanticResults /></div>}
+        {visitedViews.has('ddd') && <div hidden={view !== 'ddd'}><ModernizationView /></div>}
+        {visitedViews.has('documentation') && <div hidden={view !== 'documentation'}><DocumentationView /></div>}
+        {visitedViews.has('chat') && <div hidden={view !== 'chat'}><RagChat /></div>}
       </main>
     </div>
   )
 }
 
-function Dashboard({ facts, stats, factCount }: {
+function Dashboard({ facts, stats, statsError }: {
   facts: Fact[]
-  stats: Record<string, number>
-  factCount: number
+  stats: PipelineStats | null
+  statsError: string
 }) {
-  const kinds = Object.entries(stats).sort((a, b) => b[1] - a[1]).slice(0, 8)
+  const allKinds = Object.entries(stats?.facts ?? {}).sort((a, b) => b[1] - a[1])
+  const kinds = allKinds.slice(0, 8)
   const files = new Set(facts.map((fact) => fact.sourceFile).filter(Boolean)).size
+  const pending = statsError ? 'Unavailable' : 'Loading…'
   return (
     <div className="content-grid">
       <section className="metric-grid">
-        <Metric label="Indexed facts" value={factCount} accent="cyan" />
-        <Metric label="Source evidence" value={files} accent="amber" />
-        <Metric label="Fact types" value={kinds.length} accent="violet" />
-        <Metric label="Pipeline status" value="Active" accent="green" />
+        <Metric label="Indexed facts" value={stats ? allKinds.reduce((total, [, count]) => total + count, 0) : pending} accent="cyan" />
+        <Metric label="Source evidence (first 500 facts)" value={files} accent="amber" />
+        <Metric label="Fact types" value={stats ? allKinds.length : pending} accent="violet" />
+        <Metric label="JSONL artifacts" value={stats?.jsonlFiles ?? pending} accent="green" />
       </section>
 
       <section className="panel wide">
@@ -204,11 +244,13 @@ function Dashboard({ facts, stats, factCount }: {
           {kinds.map(([kind, count]) => (
             <div className="bar-row" key={kind}>
               <span>{kind.replaceAll('_', ' ')}</span>
-              <div className="bar-track"><div style={{ width: `${Math.max(8, count * 8)}%` }} /></div>
+              <div className="bar-track"><div style={{ width: `${Math.max(8, count / kinds[0][1] * 100)}%` }} /></div>
               <strong>{count}</strong>
             </div>
           ))}
-          {kinds.length === 0 && <p className="empty">No pipeline JSONL loaded.</p>}
+          {statsError && <p className="empty">Unable to load statistics: {statsError}</p>}
+          {!stats && !statsError && <p className="empty">Loading pipeline statistics…</p>}
+          {stats && kinds.length === 0 && <p className="empty">No pipeline JSONL loaded.</p>}
         </div>
       </section>
 
@@ -922,17 +964,21 @@ function radialPosition(index: number, total: number, radiusX: number, radiusY: 
 }
 
 function FlowViewer() {
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [repository, setRepository] = useState('')
   const [query, setQuery] = useState('')
   const [action, setAction] = useState('')
   const [service, setService] = useState('')
   const [table, setTable] = useState('')
   const [status, setStatus] = useState('')
+  const [objectFunction, setObjectFunction] = useState('')
   const [page, setPage] = useState(0)
   const [flows, setFlows] = useState<Fact[]>([])
   const [total, setTotal] = useState(0)
   const [actions, setActions] = useState<string[]>([])
   const [services, setServices] = useState<string[]>([])
   const [tables, setTables] = useState<string[]>([])
+  const [objectFunctions, setObjectFunctions] = useState<string[]>([])
   const [resolved, setResolved] = useState(0)
   const [unresolved, setUnresolved] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -942,11 +988,13 @@ function FlowViewer() {
     setLoading(true)
     setLoadError('')
     const params = new URLSearchParams({
+      repository,
       q: query,
       action,
       service,
       table,
       status,
+      objectFunction,
       offset: String(nextPage * 100),
       limit: '100',
       t: Date.now().toString()
@@ -957,6 +1005,7 @@ function FlowViewer() {
       actions: string[]
       services: string[]
       tables: string[]
+      objectFunctions: string[]
       resolved: number
       unresolved: number
     }>(`/api/e2e-flows?${params}`)
@@ -966,6 +1015,7 @@ function FlowViewer() {
         setActions(result.actions)
         setServices(result.services)
         setTables(result.tables)
+        setObjectFunctions(result.objectFunctions)
         setResolved(result.resolved)
         setUnresolved(result.unresolved)
       })
@@ -978,8 +1028,28 @@ function FlowViewer() {
   }
 
   useEffect(() => {
-    void loadFlows(0)
+    const loadRepositories = async () => {
+      try {
+        const result = await getJson<{ repositories: RepositoryOption[] }>(
+          '/api/pipelines/repositories'
+        )
+        setRepositories(result.repositories)
+        setRepository(result.repositories[0]?.name ?? '')
+      } catch (caught) {
+        setLoadError(caught instanceof Error
+          ? caught.message
+          : 'Impossibile caricare i repository')
+        setLoading(false)
+      }
+    }
+    void loadRepositories()
   }, [])
+
+  useEffect(() => {
+    if (!repository) return
+    setPage(0)
+    void loadFlows(0)
+  }, [repository])
 
   const pages = Math.max(1, Math.ceil(total / 100))
 
@@ -1000,6 +1070,14 @@ function FlowViewer() {
         </div>
       </div>
       <div className="flow-filters">
+        <select value={repository} onChange={(event) =>
+          setRepository(event.target.value)
+        }>
+          <option value="">Seleziona repository</option>
+          {repositories.map((item) => (
+            <option key={item.name} value={item.name}>{item.name}</option>
+          ))}
+        </select>
         <input
           className="search"
           value={query}
@@ -1023,16 +1101,41 @@ function FlowViewer() {
           <option value="resolved">Risolti ({resolved})</option>
           <option value="unresolved">Irrisolti ({unresolved})</option>
         </select>
+        <select value={objectFunction}
+          onChange={(event) => setObjectFunction(event.target.value)}>
+          <option value="">Tutti gli oggetto-funzione ({objectFunctions.length})</option>
+          {objectFunctions.map((value) => (
+            <option key={value} value={value}>{value}</option>
+          ))}
+        </select>
         <button className="run-button" type="button" onClick={() => {
           setPage(0)
           void loadFlows(0)
-        }} disabled={loading}>
+        }} disabled={loading || !repository}>
           Applica filtri
         </button>
       </div>
       {loadError && <div className="runner-error">{loadError}</div>}
       {flows.map((flow, index) => (
         <div className="flow-card" key={index}>
+          {flow.objectFunction ? (
+            <>
+              <span title={flow.entryClass}>
+                {flow.entryType === 'SERVLET' ? 'Servlet ' : 'Struts '}
+                {flow.entryName || flow.entryClass || 'Unresolved entry point'}
+              </span>
+              <b>→</b>
+              <span>{flow.callPath?.slice(-2, -1)[0] || flow.declaringMethod || 'Unresolved call'}</span>
+              <b>→</b>
+              <span className="object-function">{flow.objectFunction}</span>
+              <b>→</b>
+              <span>{flow.declaringType || 'Unresolved backend'}</span>
+              <small>
+                {flow.resolutionKind || 'UNKNOWN'} · {flow.sourceFile}:{flow.line}
+              </small>
+            </>
+          ) : (
+            <>
           <span title={flow.actionType}>
             {flow.presentationType === 'SERVLET' ? 'Servlet ' : 'Struts '}
             {flow.strutsAction || flow.servletName || 'Unresolved entry point'}
@@ -1047,6 +1150,8 @@ function FlowViewer() {
             {flow.actionType || 'Entry point type unresolved'}
             {flow.transactionInfo ? ` · ${flow.transactionInfo}` : ''}
           </small>
+            </>
+          )}
         </div>
       ))}
       {!loading && flows.length === 0 && !loadError && (
@@ -1323,6 +1428,36 @@ type SemanticScopeInput = {
   limit?: number
 }
 
+type AiProvider = 'ollama' | 'lmstudio' | 'llamacpp'
+
+const aiProviderDefaults: Record<AiProvider, string> = {
+  ollama: 'http://host.docker.internal:11434',
+  lmstudio: 'http://host.docker.internal:1234',
+  llamacpp: 'http://host.docker.internal:8080'
+}
+
+const aiSetupSessionKey = 'reverse-code.ai-setup'
+
+function readAiSetupSession(): { provider: AiProvider; url: string } {
+  try {
+    const parsed = JSON.parse(
+      window.sessionStorage.getItem(aiSetupSessionKey) || '{}'
+    ) as { provider?: unknown; url?: unknown }
+    const provider: AiProvider = parsed.provider === 'lmstudio'
+      || parsed.provider === 'llamacpp'
+      ? parsed.provider
+      : 'ollama'
+    return {
+      provider,
+      url: typeof parsed.url === 'string' && parsed.url.trim()
+        ? parsed.url
+        : aiProviderDefaults[provider]
+    }
+  } catch {
+    return { provider: 'ollama', url: aiProviderDefaults.ollama }
+  }
+}
+
 const semanticCatalogSessionKey = 'reverse-code.semantic-catalog'
 
 function readSemanticCatalogSession(): {
@@ -1404,6 +1539,15 @@ const pipelineSteps: PipelineStep[] = [
     params: (repository, output) => new URLSearchParams({
       repository,
       output: `${output}/callgraph-output.jsonl`
+    })
+  },
+  {
+    label: 'Object-function flows',
+    endpoint: '/api/pipelines/object-function-flows',
+    params: (repository, output) => new URLSearchParams({
+      repository,
+      webOutput: `${output}/struts-output.jsonl`,
+      output: `${output}/object-function-flow-output.jsonl`
     })
   },
   {
@@ -1498,11 +1642,13 @@ async function postPipeline(
 
 function PipelineRunner() {
   const [savedCatalog] = useState(readSemanticCatalogSession)
+  const [savedAiSetup] = useState(readAiSetupSession)
   const [repositories, setRepositories] = useState<RepositoryOption[]>([])
   const [repositoriesLoading, setRepositoriesLoading] = useState(true)
   const [repository, setRepository] = useState('')
   const [output, setOutput] = useState('')
-  const [aiNodeUrl, setAiNodeUrl] = useState('http://host.docker.internal:11434')
+  const [aiProvider, setAiProvider] = useState<AiProvider>(savedAiSetup.provider)
+  const [aiNodeUrl, setAiNodeUrl] = useState(savedAiSetup.url)
   const [aiModels, setAiModels] = useState<string[]>([])
   const [aiModel, setAiModel] = useState('')
   const [aiModelsLoading, setAiModelsLoading] = useState(false)
@@ -1526,6 +1672,13 @@ function PipelineRunner() {
   const [running, setRunning] = useState<'node1' | 'ai' | null>(null)
   const [semanticJob, setSemanticJob] = useState<SemanticJob | null>(null)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    sessionStorage.setItem(aiSetupSessionKey, JSON.stringify({
+      provider: aiProvider,
+      url: aiNodeUrl
+    }))
+  }, [aiProvider, aiNodeUrl])
 
   useEffect(() => {
     let disposed = false
@@ -1647,6 +1800,7 @@ function PipelineRunner() {
     const params = semanticScope(scopeOverrides)
     params.set('repository', repository.trim())
     params.set('outputDirectory', output.trim() + '/semantic')
+    params.set('provider', aiProvider)
     params.set('aiNodeUrl', aiNodeUrl.trim())
     params.set('modelName', aiModel.trim())
     try {
@@ -1831,10 +1985,23 @@ function PipelineRunner() {
     setAiModelsLoading(true)
     setError('')
     try {
-      const params = new URLSearchParams({ aiNodeUrl: aiNodeUrl.trim() })
-      const models = await getJson<string[]>(
-        `/api/pipelines/semantic-models?${params}`
-      )
+      const params = new URLSearchParams({
+        aiNodeUrl: aiNodeUrl.trim(),
+        provider: aiProvider
+      })
+      const response = await fetch(`/api/pipelines/semantic-models?${params}`)
+      const payload = await response.text()
+      if (!response.ok) {
+        let message = payload
+        try {
+          const errorBody = JSON.parse(payload) as { message?: string; error?: string }
+          message = errorBody.message || errorBody.error || payload
+        } catch {
+          // Plain-text error responses are displayed as returned by the backend.
+        }
+        throw new Error(message || `Impossibile interrogare il Nodo AI: HTTP ${response.status}`)
+      }
+      const models = JSON.parse(payload) as string[]
       setAiModels(models)
       setAiModel((current) => models.includes(current) ? current : models[0] || '')
       if (models.length === 0) {
@@ -1922,21 +2089,46 @@ function PipelineRunner() {
         </form>
       </div>
 
-      <div className="panel ai-runner">
+      <div className="panel ai-setup">
         <div className="panel-header">
           <div>
-            <p className="eyebrow">NODO AI / ANALISI SEMANTICA</p>
-            <h2>Estrazione semantica e scope granulari</h2>
+            <p className="eyebrow">SETUP AI</p>
+            <h2>Connessione al nodo AI locale</h2>
           </div>
           <span className="runner-count">
-            {aiCatalog.length > 0 ? `${aiCatalog.length} gruppi caricati` : 'Catalogo non caricato'}
+            {aiModels.length > 0 ? `${aiModels.length} modelli disponibili` : 'Nessun modello caricato'}
           </span>
         </div>
         <form className="runner-form" onSubmit={(event) => event.preventDefault()}>
           <label>
             <TooltipLabel
+              text="Provider AI"
+              description="Motore AI locale. Tutti i provider usano l'API OpenAI compatibile per l'inferenza."
+            />
+            <select
+              value={aiProvider}
+              onChange={(event) => {
+                const nextProvider = event.target.value as AiProvider
+                const currentWasDefault = Object.values(aiProviderDefaults)
+                  .includes(aiNodeUrl.trim())
+                setAiProvider(nextProvider)
+                if (!aiNodeUrl.trim() || currentWasDefault) {
+                  setAiNodeUrl(aiProviderDefaults[nextProvider])
+                }
+                setAiModels([])
+                setAiModel('')
+              }}
+              disabled={running !== null}
+            >
+              <option value="ollama">Ollama</option>
+              <option value="lmstudio">LM Studio</option>
+              <option value="llamacpp">llama.cpp</option>
+            </select>
+          </label>
+          <label>
+            <TooltipLabel
               text="URL Nodo AI"
-              description="Endpoint Ollama o llama.cpp. Da container usare host.docker.internal per un servizio sull'host."
+              description="Endpoint del provider selezionato. Da container usare host.docker.internal per un servizio sull'host."
             />
             <input
               value={aiNodeUrl}
@@ -1945,7 +2137,7 @@ function PipelineRunner() {
                 setAiModels([])
                 setAiModel('')
               }}
-              placeholder="http://host.docker.internal:11434"
+              placeholder={aiProviderDefaults[aiProvider]}
               disabled={running !== null}
               required
             />
@@ -1954,7 +2146,7 @@ function PipelineRunner() {
             <label>
               <TooltipLabel
                 text="Modello AI"
-                description="Elenco recuperato dall'endpoint /api/tags del Nodo AI selezionato."
+                description="Elenco normalizzato recuperato dal provider AI selezionato."
               />
               <select
                 value={aiModel}
@@ -1982,6 +2174,20 @@ function PipelineRunner() {
               {aiModelsLoading ? 'Caricamento…' : 'Carica modelli'}
             </button>
           </div>
+        </form>
+      </div>
+
+      <div className="panel ai-runner">
+        <div className="panel-header">
+          <div>
+            <p className="eyebrow">NODO AI / ANALISI SEMANTICA</p>
+            <h2>Estrazione semantica e scope granulari</h2>
+          </div>
+          <span className="runner-count">
+            {aiCatalog.length > 0 ? `${aiCatalog.length} gruppi caricati` : 'Catalogo non caricato'}
+          </span>
+        </div>
+        <form className="runner-form" onSubmit={(event) => event.preventDefault()}>
           <section className="ai-scope">
             <div className="ai-scope-header">
               <div>
@@ -2137,7 +2343,7 @@ function PipelineRunner() {
             type="button"
             disabled={running !== null || !aiModel || !repository}
             onClick={() => void executeSteps('ai')}
-            title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama o llama.cpp raggiungibile."
+            title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama, LM Studio o llama.cpp raggiungibile."
           >
             {running === 'ai' ? 'Nodo AI in esecuzione…' : 'Esegui estrazione semantica AI'}
           </button>
@@ -2299,6 +2505,8 @@ type SemanticResultsPage = {
 }
 
 function SemanticResults() {
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [repository, setRepository] = useState('')
   const [domain, setDomain] = useState('')
   const [moduleName, setModuleName] = useState('')
   const [packagePrefix, setPackagePrefix] = useState('')
@@ -2315,11 +2523,15 @@ function SemanticResults() {
   const [selected, setSelected] = useState<SemanticResultItem | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const requestId = useRef(0)
 
   async function load(nextPage = page) {
+    if (!repository) return
+    const currentRequest = ++requestId.current
     setLoading(true)
     setError('')
     const params = new URLSearchParams({
+      repository,
       domain,
       module: moduleName,
       packagePrefix,
@@ -2336,23 +2548,51 @@ function SemanticResults() {
       const loaded = await getJson<SemanticResultsPage>(
         `/api/semantic-results?${params}`
       )
+      if (currentRequest !== requestId.current) return
       setResult(loaded)
       setSelected((current) => current
         ? loaded.items.find((item) =>
           item.promptKey === current.promptKey) ?? loaded.items[0] ?? null
         : loaded.items[0] ?? null)
     } catch (caught) {
-      setError(caught instanceof Error
-        ? caught.message
-        : 'Unable to load semantic AI outputs')
+      if (currentRequest === requestId.current) {
+        setError(caught instanceof Error
+          ? caught.message
+          : 'Unable to load semantic AI outputs')
+      }
     } finally {
-      setLoading(false)
+      if (currentRequest === requestId.current) setLoading(false)
     }
   }
 
   useEffect(() => {
-    void load(0)
+    let disposed = false
+    getJson<{ repositories: RepositoryOption[] }>('/api/pipelines/repositories')
+      .then((loaded) => {
+        if (disposed) return
+        setRepositories(loaded.repositories)
+        if (loaded.repositories.length) setRepository(loaded.repositories[0].name)
+        else {
+          setLoading(false)
+          setError('Nessun repository disponibile nel volume sorgenti.')
+        }
+      })
+      .catch((caught: unknown) => {
+        if (disposed) return
+        setLoading(false)
+        setError(caught instanceof Error ? caught.message : 'Impossibile caricare i repository')
+      })
+    return () => { disposed = true }
   }, [])
+
+  useEffect(() => {
+    if (!repository) return
+    setPage(0)
+    setSelected(null)
+    setResult({ total: 0, offset: 0, limit: 25, items: [], scopes: {}, domains: [], modules: [] })
+    void load(0)
+    return () => { requestId.current++ }
+  }, [repository])
 
   const modules = result.modules.filter((value) =>
     !domain || value.startsWith(domain + '/')
@@ -2380,6 +2620,26 @@ function SemanticResults() {
           </button>
         </div>
         <div className="semantic-filter-grid">
+          <select
+            aria-label="Repository output semantici"
+            value={repository}
+            onChange={(event) => {
+              setDomain('')
+              setModuleName('')
+              setPackagePrefix('')
+              setTriageReason('')
+              setStatus('')
+              setSourceFile('')
+              setMethodName('')
+              setSearch('')
+              setRepository(event.target.value)
+            }}
+          >
+            <option value="" disabled>Seleziona repository</option>
+            {repositories.map((item) => (
+              <option key={item.name} value={item.name}>{item.name}</option>
+            ))}
+          </select>
           <input
             className="search"
             value={search}
@@ -2489,7 +2749,7 @@ function SemanticResults() {
                 ))}
               </tbody>
             </table>
-            {!loading && result.items.length === 0 && (
+            {!loading && !error && result.items.length === 0 && (
               <p className="empty">
                 Nessun output semantico. Esegui almeno un dominio, modulo o metodo
                 dal Pipeline Runner.

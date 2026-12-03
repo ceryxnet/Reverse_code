@@ -7,6 +7,8 @@
 - [x] Add Node 1/Node 2 environment configuration
 - [x] Add PostgreSQL + pgvector / Neo4j Compose topology
 - [x] Run base Maven build and tests
+- [x] Upgrade runtime, compilation target and Spring Boot to Java 25-compatible
+  versions; retain Java 6 parser compatibility as parser-only
 
 ---
 
@@ -73,6 +75,8 @@
 - [x] Pipeline Runner discovers mounted first-level repositories and isolates output
   as `<repository>_DISCOVER`
 - [x] Source Explorer inventories and previews are isolated by repository
+- [x] E2E object-function search traces Struts/Servlet entries to Bric createRowSet
+  using JavaParser AST and resolves ObjectFunctionConfig XML keys
 
 ## Pipeline 4 - EJB & JNDI Discovery
 

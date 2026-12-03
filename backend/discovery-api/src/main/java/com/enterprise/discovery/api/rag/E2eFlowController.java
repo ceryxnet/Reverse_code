@@ -39,11 +39,13 @@ public class E2eFlowController {
 
     @GetMapping
     public Map<String, Object> flows(
+            @RequestParam(defaultValue = "") String repository,
             @RequestParam(defaultValue = "") String q,
             @RequestParam(defaultValue = "") String action,
             @RequestParam(defaultValue = "") String service,
             @RequestParam(defaultValue = "") String table,
             @RequestParam(defaultValue = "") String status,
+            @RequestParam(defaultValue = "") String objectFunction,
             @RequestParam(defaultValue = "0") int offset,
             @RequestParam(defaultValue = "100") int limit) throws IOException {
         int boundedOffset = Math.max(0, offset);
@@ -52,11 +54,14 @@ public class E2eFlowController {
         Set<String> actions = new TreeSet<>();
         Set<String> services = new TreeSet<>();
         Set<String> tables = new TreeSet<>();
+        Set<String> objectFunctions = new TreeSet<>();
         long resolved = 0;
         long unresolved = 0;
 
+        Path selectedDirectory = resolveRepositoryDirectory(repository);
         for (Path path : List.of(
-                inputDirectory.resolve("enterprise-e2e-output.jsonl"))) {
+                selectedDirectory.resolve("enterprise-e2e-output.jsonl"),
+                selectedDirectory.resolve("object-function-flow-output.jsonl"))) {
             if (!Files.isRegularFile(path)) continue;
             try (BufferedReader reader =
                          Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -69,17 +74,28 @@ public class E2eFlowController {
                     } catch (IOException ignored) {
                         continue;
                     }
-                    String actionValue = text(flow, "strutsAction");
+                    String actionValue = firstNonBlank(
+                            text(flow, "strutsAction"), text(flow, "entryName"),
+                            text(flow, "entryClass"));
                     String serviceValue = firstNonBlank(
                             text(flow, "ejbBean"), text(flow, "springBean"));
                     String tableValue = text(flow, "physicalObject");
-                    boolean isResolved = list(flow, "unresolvedSteps").isEmpty();
+                    String objectFunctionValue = text(flow, "objectFunction");
+                    boolean isResolved = "OBJECT_FUNCTION_FLOW".equals(text(flow, "kind"))
+                            ? "LITERAL".equals(text(flow, "resolutionKind"))
+                                    || "XML".equals(text(flow, "resolutionKind"))
+                            : list(flow, "unresolvedSteps").isEmpty();
                     if (!actionValue.isBlank()) actions.add(actionValue);
                     if (!serviceValue.isBlank()) services.add(serviceValue);
                     if (!tableValue.isBlank()) tables.add(tableValue);
+                    if (!objectFunctionValue.isBlank()
+                            && !"UNRESOLVED".equals(objectFunctionValue)) {
+                        objectFunctions.add(objectFunctionValue);
+                    }
                     if (isResolved) resolved++;
                     else unresolved++;
-                    if (matches(flow, q, action, service, table, status)) {
+                    if (matches(flow, q, action, service, table, status,
+                            objectFunction)) {
                         matches.add(flow);
                     }
                 }
@@ -96,6 +112,7 @@ public class E2eFlowController {
         result.put("actions", actions);
         result.put("services", services);
         result.put("tables", tables);
+        result.put("objectFunctions", objectFunctions);
         result.put("resolved", resolved);
         result.put("unresolved", unresolved);
         return result;
@@ -103,22 +120,42 @@ public class E2eFlowController {
 
     private static boolean matches(
             Map<String, Object> flow, String query, String action,
-            String service, String table, String status) {
-        String actionValue = text(flow, "strutsAction");
+            String service, String table, String status, String objectFunction) {
+        String actionValue = firstNonBlank(
+                text(flow, "strutsAction"), text(flow, "entryName"),
+                text(flow, "entryClass"));
         String serviceValue = firstNonBlank(
                 text(flow, "ejbBean"), text(flow, "springBean"));
         String tableValue = text(flow, "physicalObject");
-        boolean resolved = list(flow, "unresolvedSteps").isEmpty();
+        boolean resolved = "OBJECT_FUNCTION_FLOW".equals(text(flow, "kind"))
+                ? "LITERAL".equals(text(flow, "resolutionKind"))
+                        || "XML".equals(text(flow, "resolutionKind"))
+                : list(flow, "unresolvedSteps").isEmpty();
         if (!action.isBlank() && !actionValue.equals(action)) return false;
         if (!service.isBlank() && !serviceValue.equals(service)) return false;
         if (!table.isBlank() && !tableValue.equals(table)) return false;
+        if (!objectFunction.isBlank()
+                && !text(flow, "objectFunction").equals(objectFunction)) return false;
         if ("resolved".equalsIgnoreCase(status) && !resolved) return false;
         if ("unresolved".equalsIgnoreCase(status) && resolved) return false;
         if (query.isBlank()) return true;
         String haystack = (actionValue + " " + serviceValue + " "
                 + tableValue + " " + text(flow, "actionType") + " "
                 + text(flow, "daoMethod")).toLowerCase(Locale.ROOT);
+        haystack += " " + text(flow, "objectFunction").toLowerCase(Locale.ROOT)
+                + " " + text(flow, "entryClass").toLowerCase(Locale.ROOT);
         return haystack.contains(query.toLowerCase(Locale.ROOT));
+    }
+
+    private Path resolveRepositoryDirectory(String repository) {
+        if (repository.isBlank()) return inputDirectory;
+        Path name = Path.of(repository);
+        if (name.isAbsolute() || name.getNameCount() != 1
+                || ".".equals(repository) || "..".equals(repository)) {
+            throw new IllegalArgumentException(
+                    "Repository must be a mounted first-level directory name");
+        }
+        return inputDirectory.resolve(repository + "_DISCOVER").normalize();
     }
 
     private static String text(Map<String, Object> flow, String name) {

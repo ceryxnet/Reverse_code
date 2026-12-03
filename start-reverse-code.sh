@@ -33,37 +33,111 @@ run_as_postgres() {
 }
 
 install_packages() {
+    local packages=()
     if command -v apt-get >/dev/null 2>&1; then
+        local postgres_version
+
         run_as_root apt-get update
-        run_as_root apt-get install -y docker.io nodejs npm postgresql postgresql-client curl
-        if ! run_as_root apt-get install -y postgresql-pgvector; then
-            run_as_root apt-get install -y postgresql-16-pgvector
+
+        if ! command -v docker >/dev/null 2>&1; then
+            if dpkg-query -W -f='${db:Status-Status}' containerd.io 2>/dev/null | grep -qx installed; then
+                packages+=(docker-ce)
+            else
+                packages+=(docker.io)
+            fi
         fi
-        if ! run_as_root apt-get install -y docker-compose-v2; then
-            run_as_root apt-get install -y docker-compose
+        command -v node >/dev/null 2>&1 || packages+=(nodejs)
+        command -v npm >/dev/null 2>&1 || packages+=(npm)
+        command -v psql >/dev/null 2>&1 || packages+=(postgresql postgresql-client)
+        command -v curl >/dev/null 2>&1 || packages+=(curl)
+        if ((${#packages[@]})); then
+            run_as_root apt-get install -y "${packages[@]}"
+        fi
+
+        if ! docker compose version >/dev/null 2>&1 \
+            && ! command -v docker-compose >/dev/null 2>&1; then
+            if ! run_as_root apt-get install -y --no-install-recommends docker-compose-plugin; then
+                echo "docker-compose-plugin non disponibile; provo docker-compose-v2." >&2
+                if ! run_as_root apt-get install -y --no-install-recommends docker-compose-v2; then
+                    echo "docker-compose-v2 non disponibile; provo docker-compose." >&2
+                    run_as_root apt-get install -y --no-install-recommends docker-compose
+                fi
+            fi
+        fi
+
+        if ! postgres_sharedir >/dev/null; then
+            postgres_version="$(postgres_major_version)"
+            run_as_root apt-get install -y "postgresql-${postgres_version}-pgvector"
         fi
     elif command -v dnf >/dev/null 2>&1; then
-        run_as_root dnf install -y moby-engine nodejs npm postgresql-server postgresql pgvector curl
-        if ! run_as_root dnf install -y docker-compose; then
-            run_as_root dnf install -y docker-compose-plugin
+        command -v docker >/dev/null 2>&1 || packages+=(moby-engine)
+        run_as_root dnf install -y "${packages[@]}" nodejs npm postgresql-server postgresql pgvector curl
+        if ! docker compose version >/dev/null 2>&1 \
+            && ! command -v docker-compose >/dev/null 2>&1; then
+            if ! run_as_root dnf install -y docker-compose; then
+                run_as_root dnf install -y docker-compose-plugin
+            fi
         fi
         run_as_root postgresql-setup --initdb 2>/dev/null || true
     elif command -v yum >/dev/null 2>&1; then
-        run_as_root yum install -y moby-engine nodejs npm postgresql-server postgresql pgvector curl
-        if ! run_as_root yum install -y docker-compose; then
-            run_as_root yum install -y docker-compose-plugin
+        command -v docker >/dev/null 2>&1 || packages+=(moby-engine)
+        run_as_root yum install -y "${packages[@]}" nodejs npm postgresql-server postgresql pgvector curl
+        if ! docker compose version >/dev/null 2>&1 \
+            && ! command -v docker-compose >/dev/null 2>&1; then
+            if ! run_as_root yum install -y docker-compose; then
+                run_as_root yum install -y docker-compose-plugin
+            fi
         fi
         run_as_root postgresql-setup initdb 2>/dev/null || true
     elif command -v zypper >/dev/null 2>&1; then
-        run_as_root zypper --non-interactive install docker docker-compose nodejs npm postgresql postgresql-server curl
+        command -v docker >/dev/null 2>&1 || packages+=(docker)
+        if ! docker compose version >/dev/null 2>&1 \
+            && ! command -v docker-compose >/dev/null 2>&1; then
+            packages+=(docker-compose)
+        fi
+        run_as_root zypper --non-interactive install "${packages[@]}" nodejs npm postgresql postgresql-server curl
         run_as_root zypper --non-interactive install pgvector
     elif command -v apk >/dev/null 2>&1; then
-        run_as_root apk add docker docker-cli-compose nodejs npm postgresql postgresql-client curl
+        command -v docker >/dev/null 2>&1 || packages+=(docker)
+        if ! docker compose version >/dev/null 2>&1 \
+            && ! command -v docker-compose >/dev/null 2>&1; then
+            packages+=(docker-cli-compose)
+        fi
+        run_as_root apk add "${packages[@]}" nodejs npm postgresql postgresql-client curl
         run_as_root apk add pgvector
     else
         echo "Gestore pacchetti non supportato. Installare Docker, Node.js e PostgreSQL manualmente." >&2
         exit 1
     fi
+}
+
+postgres_major_version() {
+    local version
+    if command -v pg_isready >/dev/null 2>&1 \
+        && pg_isready -h localhost -p 5432 >/dev/null 2>&1; then
+        if ! version="$(run_as_postgres psql -Atqc 'SHOW server_version_num')"; then
+            echo "Impossibile leggere la versione del server PostgreSQL attivo." >&2
+            return 1
+        fi
+        if [[ "$version" =~ ^[0-9]+$ ]]; then
+            printf '%s\n' "$((version / 10000))"
+            return
+        fi
+    elif command -v pg_config >/dev/null 2>&1; then
+        version="$(pg_config --version)"
+        if [[ "$version" =~ PostgreSQL[[:space:]]+([0-9]+) ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+            return
+        fi
+    elif command -v psql >/dev/null 2>&1; then
+        version="$(psql --version)"
+        if [[ "$version" =~ [[:space:]]([0-9]+)\. ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+            return
+        fi
+    fi
+    echo "Impossibile determinare la versione principale di PostgreSQL per installare pgvector." >&2
+    return 1
 }
 
 env_value() {
@@ -75,11 +149,27 @@ env_value() {
 }
 
 postgres_sharedir() {
-    if command -v pg_config >/dev/null 2>&1; then
-        pg_config --sharedir
-        return
-    fi
     local candidate
+    local version
+    if command -v apt-get >/dev/null 2>&1 \
+        && command -v pg_isready >/dev/null 2>&1 \
+        && pg_isready -h localhost -p 5432 >/dev/null 2>&1; then
+        version="$(postgres_major_version)" || return 1
+        candidate="/usr/share/postgresql/$version"
+        if [[ -f "$candidate/extension/vector.control" ]]; then
+            printf '%s\n' "$candidate"
+            return
+        fi
+        return 1
+    fi
+    if command -v pg_config >/dev/null 2>&1; then
+        candidate="$(pg_config --sharedir)"
+        if [[ -f "$candidate/extension/vector.control" ]]; then
+            printf '%s\n' "$candidate"
+            return
+        fi
+        return 1
+    fi
     for candidate in \
         /usr/share/pgsql \
         /usr/share/postgresql/* \
@@ -161,7 +251,9 @@ SQL
 missing=()
 command -v docker >/dev/null 2>&1 || missing+=("Docker")
 command -v node >/dev/null 2>&1 || missing+=("Node.js")
+command -v npm >/dev/null 2>&1 || missing+=("npm")
 command -v psql >/dev/null 2>&1 || missing+=("PostgreSQL")
+command -v curl >/dev/null 2>&1 || missing+=("curl")
 if ! postgres_sharedir >/dev/null; then
     missing+=("PostgreSQL pgvector")
 fi

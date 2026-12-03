@@ -1,6 +1,7 @@
 package com.enterprise.discovery.parser.java.semantic;
 
 import com.enterprise.discovery.common.checkpoint.Sha256;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
@@ -98,7 +99,9 @@ public final class SemanticTriageAndCache {
                     prompt = prompt.substring(0, config.maxPayloadCharacters());
                 }
                 payloadBytes += prompt.getBytes(StandardCharsets.UTF_8).length;
-                String promptKey = Sha256.hash(prompt + "\n" + config.modelName());
+                String promptKey = Sha256.hash(
+                        prompt + "\n" + config.provider().value()
+                                + "\n" + config.modelName());
                 String response = cache.get(promptKey);
                 if (response != null) {
                     cacheHits++;
@@ -319,24 +322,33 @@ public final class SemanticTriageAndCache {
         while (true) {
             attempt++;
             HttpRequest request = HttpRequest.newBuilder(
-                            URI.create(config.aiNodeUrl().replaceAll("/+$", "") + "/api/generate"))
+                            URI.create(AiNodeProvider.normalizeBaseUrl(config.aiNodeUrl())
+                                    + "/v1/chat/completions"))
                     .timeout(config.timeout())
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(
-                            "{\"model\":\"" + escape(config.modelName())
-                                    + "\",\"prompt\":\"" + escape(prompt)
-                                    + "\",\"stream\":false}",
+                            OBJECT_MAPPER.writeValueAsString(Map.of(
+                                    "model", config.modelName(),
+                                    "messages", List.of(
+                                            Map.of("role", "system",
+                                                    "content", "Extract evidence-grounded business rules, validations, formulas and outcomes."),
+                                            Map.of("role", "user", "content", prompt)),
+                                    "temperature", 0,
+                                    "stream", false)),
                             StandardCharsets.UTF_8))
                     .build();
             try {
                 HttpResponse<String> response =
                         httpClient.send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                    Matcher matcher = Pattern.compile("\"response\":\"(.*?)\"")
-                            .matcher(response.body());
-                    return matcher.find()
-                            ? matcher.group(1).replace("\\\"", "\"").replace("\\n", "\n")
-                            : response.body();
+                    JsonNode root = OBJECT_MAPPER.readTree(response.body());
+                    JsonNode content = root.path("choices")
+                            .path(0).path("message").path("content");
+                    if (!content.isMissingNode()) return content.asText();
+                    JsonNode legacyResponse = root.path("response");
+                    return legacyResponse.isMissingNode()
+                            ? response.body()
+                            : legacyResponse.asText();
                 }
             } catch (IOException | InterruptedException exception) {
                 if (attempt >= config.maxAttempts()) throw exception;
@@ -349,8 +361,7 @@ public final class SemanticTriageAndCache {
     }
 
     private void validateNode() throws IOException, InterruptedException {
-        URI endpoint = URI.create(
-                config.aiNodeUrl().replaceAll("/+$", "") + "/api/tags");
+        URI endpoint = URI.create(config.provider().modelsEndpoint(config.aiNodeUrl()));
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(10))
                 .GET()
@@ -364,17 +375,21 @@ public final class SemanticTriageAndCache {
                     request, HttpResponse.BodyHandlers.ofString());
         } catch (IOException exception) {
             throw new IOException("Unable to connect to AI Node at "
-                    + config.aiNodeUrl(), exception);
+                    + config.aiNodeUrl()
+                    + ". Verify the server is running and listening on 0.0.0.0 "
+                    + "or has 'Serve on Local Network' enabled.", exception);
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IOException("AI Node validation returned HTTP "
                     + response.statusCode() + " from " + endpoint);
         }
-        String body = response.body();
-        if (!body.contains(config.modelName())) {
+        List<String> models = config.provider().extractModelNames(
+                OBJECT_MAPPER.readTree(response.body()));
+        if (!models.contains(config.modelName())) {
             throw new IOException("AI model '" + config.modelName()
                     + "' is not available at " + config.aiNodeUrl()
-                    + ". Install it with: ollama pull " + config.modelName());
+                    + ". Load or install the model in "
+                    + config.provider().value() + " and retry.");
         }
     }
 
@@ -414,12 +429,6 @@ public final class SemanticTriageAndCache {
             throw new IllegalStateException(
                     "Unable to serialize semantic finding", exception);
         }
-    }
-
-    private static String escape(String value) {
-        if (value == null) return "";
-        return value.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 
     private record TriageResult(List<SemanticCandidateArtifact> candidates,

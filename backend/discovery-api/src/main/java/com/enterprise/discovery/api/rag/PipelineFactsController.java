@@ -11,17 +11,26 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/pipeline")
 public class PipelineFactsController {
+    private static final Pattern KIND = Pattern.compile("\"kind\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern OBJECT_KIND = Pattern.compile("\"objectKind\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern DDD_KIND = Pattern.compile("\"dddKind\"\\s*:\\s*\"([^\"]*)\"");
     private final Path inputDirectory;
+    private final Map<Path, FileStats> statsCache = new LinkedHashMap<>();
+
+    private record FileStats(BasicFileAttributes attributes, Map<String, Long> counts) { }
 
     public PipelineFactsController(
             @Value("${discovery.rag.input-directory:./rag-output}") String inputDirectory) {
@@ -38,6 +47,7 @@ public class PipelineFactsController {
         try (var paths = Files.walk(inputDirectory)) {
             for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
                     .filter(file -> file.getFileName().toString().endsWith(".jsonl"))::iterator) {
+                if (result.size() >= boundedLimit) break;
                 try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
                     String line;
                     while ((line = reader.readLine()) != null && result.size() < boundedLimit) {
@@ -53,29 +63,58 @@ public class PipelineFactsController {
     }
 
     @GetMapping("/stats")
-    public Map<String, Object> stats() throws IOException {
-        Map<String, Integer> counts = new LinkedHashMap<>();
+    public synchronized Map<String, Object> stats() throws IOException {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        Set<Path> seen = new HashSet<>();
         int files = 0;
         if (Files.isDirectory(inputDirectory)) {
             try (var paths = Files.walk(inputDirectory)) {
                 for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
                         .filter(file -> file.getFileName().toString().endsWith(".jsonl"))::iterator) {
                     files++;
-                    try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            String kind = stringField(line, "kind");
-                            if (kind.isBlank()) kind = stringField(line, "objectKind");
-                            if (!kind.isBlank()) counts.merge(kind, 1, Integer::sum);
-                        }
-                    }
+                    seen.add(path);
+                    fileStats(path).forEach((kind, count) -> counts.merge(kind, count, Long::sum));
                 }
             }
         }
+        statsCache.keySet().retainAll(seen);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("jsonlFiles", files);
         result.put("facts", counts);
         return result;
+    }
+
+    private Map<String, Long> fileStats(Path path) throws IOException {
+        BasicFileAttributes before = Files.readAttributes(path, BasicFileAttributes.class);
+        FileStats cached = statsCache.get(path);
+        if (cached != null && sameVersion(cached.attributes(), before)) return cached.counts();
+
+        Map<String, Long> counts = new LinkedHashMap<>();
+        try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String kind = firstMatch(line, KIND, OBJECT_KIND, DDD_KIND);
+                if (!kind.isBlank()) counts.merge(kind, 1L, Long::sum);
+            }
+        }
+        BasicFileAttributes after = Files.readAttributes(path, BasicFileAttributes.class);
+        if (sameVersion(before, after)) statsCache.put(path, new FileStats(after, counts));
+        else statsCache.remove(path);
+        return counts;
+    }
+
+    private static boolean sameVersion(BasicFileAttributes first, BasicFileAttributes second) {
+        return first.size() == second.size()
+                && first.lastModifiedTime().equals(second.lastModifiedTime())
+                && java.util.Objects.equals(first.fileKey(), second.fileKey());
+    }
+
+    private static String firstMatch(String line, Pattern... patterns) {
+        for (Pattern pattern : patterns) {
+            Matcher matcher = pattern.matcher(line);
+            if (matcher.find() && !matcher.group(1).isBlank()) return matcher.group(1);
+        }
+        return "";
     }
 
     private static Map<String, Object> parseFact(String line, Path path) {

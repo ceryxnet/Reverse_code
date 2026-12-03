@@ -10,7 +10,7 @@ This repository provides the Node 1 control plane and pipeline platform for disc
 flowchart LR
     subgraph N1["Node 1 - Core and Data"]
         UI["React + Vite + TypeScript"]
-        API["Java 21 / Spring Boot 3 API"]
+        API["Java 25 / Spring Boot 3 API"]
         ORCH["Pipeline Orchestrator"]
         PARSER["Streaming Parser Workers"]
         PG["PostgreSQL 16 + pgvector"]
@@ -55,7 +55,7 @@ flowchart TD
 
 | Area | Choice | Alternatives considered | Rationale |
 |---|---|---|---|
-| Java orchestration | Java 21, Spring Boot 3 | Quarkus, Micronaut | Mature ecosystem, strong operational tooling, virtual threads/JVM 21 performance |
+| Java orchestration | Java 25, Spring Boot 3 | Quarkus, Micronaut | Mature ecosystem, strong operational tooling, virtual threads/JVM 25 performance |
 | Java 6 parser | JavaParser 3.26.4 initial implementation | Eclipse JDT, Spoon | JavaParser provides stable AST traversal and bounded one-file parsing; the final parser remains subject to a real-corpus benchmark against JDT and Spoon |
 | SQL extraction | Custom DB2 parser + JDBC catalog | Generic ANTLR grammar only | Static parsing plus `SYSCAT.*` provides metadata and offline dump/DLL coverage |
 | Call graph | AST plus EAR bytecode/composition | WALA/SootUp/OPAL standalone | A combined approach covers source and unresolved legacy bytecode without committing to one brittle engine |

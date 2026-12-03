@@ -19,9 +19,12 @@ import com.enterprise.discovery.parser.java.callgraph.CallGraphParser;
 import com.enterprise.discovery.parser.java.callgraph.CallGraphSummary;
 import com.enterprise.discovery.parser.java.flow.EndToEndFlowCorrelator;
 import com.enterprise.discovery.parser.java.flow.EndToEndFlowSummary;
+import com.enterprise.discovery.parser.java.flow.ObjectFunctionFlowExtractor;
+import com.enterprise.discovery.parser.java.flow.ObjectFunctionFlowSummary;
 import com.enterprise.discovery.parser.java.knowledge.Neo4jBatchBuilder;
 import com.enterprise.discovery.parser.java.knowledge.Neo4jBatchSummary;
 import com.enterprise.discovery.parser.java.semantic.SemanticTriageAndCache;
+import com.enterprise.discovery.parser.java.semantic.AiNodeProvider;
 import com.enterprise.discovery.parser.java.semantic.SemanticExtractionConfig;
 import com.enterprise.discovery.parser.java.semantic.SemanticExtractionSummary;
 import com.enterprise.discovery.parser.java.semantic.SemanticExtractionScope;
@@ -43,7 +46,6 @@ import com.enterprise.discovery.db2.offline.Db2DdlDiscoveryService;
 import com.enterprise.discovery.db2.lineage.Db2DynamicLineageService;
 import com.enterprise.discovery.db2.lineage.LineageSummary;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -62,10 +64,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.TreeSet;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -270,6 +270,16 @@ public class PipelineController {
                 Path.of(pipelineOutputDirectory), Path.of(output));
     }
 
+    @PostMapping("/object-function-flows")
+    public ObjectFunctionFlowSummary objectFunctionFlows(
+            @RequestParam String repository,
+            @RequestParam String webOutput,
+            @RequestParam(defaultValue = "object-function-flow-output.jsonl")
+            String output) throws IOException {
+        return new ObjectFunctionFlowExtractor().extract(
+                Path.of(repository), Path.of(webOutput), Path.of(output));
+    }
+
     @PostMapping("/knowledge-graph")
     public Neo4jBatchSummary knowledgeGraph(
             @RequestParam String pipelineOutputDirectory,
@@ -284,6 +294,7 @@ public class PipelineController {
             @RequestParam String repository,
             @RequestParam(defaultValue = "./semantic-output") String outputDirectory,
             @RequestParam(defaultValue = "http://127.0.0.1:11434") String aiNodeUrl,
+            @RequestParam(defaultValue = "ollama") String provider,
             @RequestParam String modelName,
             @RequestParam(defaultValue = "") String domain,
             @RequestParam(defaultValue = "") String module,
@@ -298,7 +309,7 @@ public class PipelineController {
         String configuredUrl = normalizeAiNodeUrl(aiNodeUrl);
         try {
             return new SemanticTriageAndCache(
-                    SemanticExtractionConfig.defaults(configuredUrl, modelName))
+                    SemanticExtractionConfig.defaults(configuredUrl, provider, modelName))
                     .extract(Path.of(repository), Path.of(outputDirectory),
                             new SemanticExtractionScope(
                                     domain, module, packagePrefix, triageReason,
@@ -324,6 +335,7 @@ public class PipelineController {
             @RequestParam String repository,
             @RequestParam(defaultValue = "./semantic-output") String outputDirectory,
             @RequestParam(defaultValue = "http://127.0.0.1:11434") String aiNodeUrl,
+            @RequestParam(defaultValue = "ollama") String provider,
             @RequestParam String modelName,
             @RequestParam(defaultValue = "") String domain,
             @RequestParam(defaultValue = "") String module,
@@ -337,19 +349,28 @@ public class PipelineController {
         return semanticJobs.start(
                 Path.of(repository), Path.of(outputDirectory),
                 normalizeAiNodeUrl(aiNodeUrl),
+                provider,
                 modelName,
                 new SemanticExtractionScope(domain, module, packagePrefix,
                         triageReason, sourceFile, methodName, line, offset, limit));
     }
 
     @GetMapping("/semantic-models")
-    public List<String> semanticModels(@RequestParam String aiNodeUrl)
+    public List<String> semanticModels(
+            @RequestParam String aiNodeUrl,
+            @RequestParam(defaultValue = "ollama") String provider)
             throws IOException, InterruptedException {
         String configuredUrl = normalizeAiNodeUrl(aiNodeUrl);
+        AiNodeProvider aiProvider;
+        try {
+            aiProvider = AiNodeProvider.from(provider);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, exception.getMessage(), exception);
+        }
         URI endpoint;
         try {
-            endpoint = URI.create(
-                            configuredUrl.replaceAll("/+$", "") + "/api/tags");
+            endpoint = URI.create(aiProvider.modelsEndpoint(configuredUrl));
         } catch (IllegalArgumentException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "URL Nodo AI non valido: " + aiNodeUrl, exception);
@@ -366,7 +387,9 @@ public class PipelineController {
             response = client.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (IOException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                            "Impossibile interrogare il Nodo AI: " + configuredUrl,
+                            "Impossibile interrogare il Nodo AI: " + configuredUrl
+                                    + ". Verificare che il server sia avviato e in ascolto "
+                                    + "su 0.0.0.0 o che 'Serve on Local Network' sia abilitato.",
                             exception);
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -374,15 +397,7 @@ public class PipelineController {
                             "Il Nodo AI ha restituito HTTP " + response.statusCode()
                                     + " da " + endpoint);
         }
-        JsonNode models = objectMapper.readTree(response.body()).path("models");
-        List<String> names = new ArrayList<>();
-        if (models.isArray()) {
-            for (JsonNode model : models) {
-                        String name = model.path("name").asText("");
-                        if (!name.isBlank()) names.add(name);
-            }
-        }
-        return List.copyOf(new TreeSet<>(names));
+        return aiProvider.extractModelNames(objectMapper.readTree(response.body()));
     }
 
     @GetMapping("/semantic-extraction/jobs/current")
@@ -438,7 +453,7 @@ public class PipelineController {
                     "(?i)^http://(127\\.0\\.0\\.1|localhost)(?=[:/]|$)",
                     "http://host.docker.internal");
         }
-        return normalized;
+        return AiNodeProvider.normalizeBaseUrl(normalized);
     }
 
     @PostMapping("/business-discovery")

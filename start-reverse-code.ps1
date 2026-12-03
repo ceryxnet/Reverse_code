@@ -37,11 +37,11 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw "winget è richiesto per l'installazione automatica. Installare App Installer da Microsoft Store."
 }
 
-Assert-Command "java" "EclipseAdoptium.Temurin.21.JDK"
+Assert-Command "java" "EclipseAdoptium.Temurin.25.JDK"
 Assert-Command "node" "OpenJS.NodeJS.LTS"
 Assert-Command "psql" "PostgreSQL.PostgreSQL.16"
 
-$mavenVersion = "3.9.9"
+$mavenVersion = "3.9.11"
 $mavenHome = Join-Path $PSScriptRoot ".runtime\apache-maven-$mavenVersion"
 if (-not (Get-Command mvn -ErrorAction SilentlyContinue)) {
     $mavenZip = Join-Path $PSScriptRoot ".runtime\apache-maven-$mavenVersion-bin.zip"

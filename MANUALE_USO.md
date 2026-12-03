@@ -15,7 +15,7 @@ La piattaforma è composta da:
 | Componente | Tecnologia | Porta predefinita |
 |---|---|---:|
 | Frontend web | React, Vite, Nginx | `5173` |
-| API e pipeline | Java 21, Spring Boot 3 | `8081` |
+| API e pipeline | Java 25, Spring Boot 3 | `8081` |
 | PostgreSQL/pgvector | PostgreSQL locale | `5432` |
 | Neo4j | Neo4j 5 Community | `7474`/`7687` |
 | Nodo AI opzionale | Ollama/llama.cpp compatibile | `11434` |
@@ -45,7 +45,7 @@ docker compose version
 
 Installare:
 
-1. JDK 21;
+1. JDK 25;
 2. Maven 3.9 o successivo;
 3. Node.js e npm;
 4. PostgreSQL locale con pgvector e Docker per Neo4j, oppure servizi equivalenti già disponibili.
@@ -59,7 +59,7 @@ node --version
 npm --version
 ```
 
-> Il backend è compilato con `maven.compiler.release=21`. Una JVM precedente a 21 non è sufficiente.
+> Il backend è compilato con `maven.compiler.release=25`. Una JVM precedente a 25 non è sufficiente.
 
 ---
 
@@ -431,12 +431,18 @@ Il caricamento usa `MERGE`, quindi le riesecuzioni sono pensate per essere idemp
 ### 7.7 Estrazione semantica con nodo AI
 
 Il nodo AI è opzionale per le fasi precedenti, ma necessario per questa fase.
-Se Ollama gira sull'host e il backend gira in Docker, usare
-`host.docker.internal`: `127.0.0.1` all'interno del container identifica il
-container stesso. Verificare prima la disponibilità:
+La sezione **SETUP AI** del Pipeline Runner supporta Ollama, LM Studio e
+llama.cpp. Le URL predefinite sono rispettivamente
+`http://host.docker.internal:11434`, `http://host.docker.internal:1234` e
+`http://host.docker.internal:8080`. Se il server gira sull'host e il backend
+in Docker, usare `host.docker.internal`: `127.0.0.1` nel container identifica
+il container stesso. Verificare prima la disponibilità:
 
 ```bash
+# Ollama
 curl -fsS http://127.0.0.1:11434/api/tags
+# LM Studio o llama.cpp
+curl -fsS http://127.0.0.1:1234/v1/models
 ```
 
 Avviare l'analisi:
@@ -445,7 +451,9 @@ Avviare l'analisi:
 curl -fsS -X POST \
   --data-urlencode "repository=/input/legacy-app" \
   --data-urlencode "outputDirectory=/app/rag-output/semantic" \
+  --data-urlencode "provider=ollama" \
   --data-urlencode "aiNodeUrl=http://host.docker.internal:11434" \
+  --data-urlencode "modelName=qwen2.5-coder:7b-instruct" \
   http://localhost:8081/api/pipelines/semantic-extraction
 ```
 
@@ -461,11 +469,12 @@ La fase:
 - applica timeout, retry e circuit breaker;
 - salva le risposte riuscite nella cache SHA-256.
 
-Prima del triage e dell'inferenza viene verificato `/api/tags`. Un URL non
-assoluto restituisce HTTP 400; un endpoint non raggiungibile o non valido
-restituisce HTTP 502 con il dettaglio dell'errore. La verifica è limitata a
-dieci secondi, quindi il runner mostra subito il fallimento invece di attendere
-la scansione del repository.
+Prima del triage viene verificato `/api/tags` per Ollama oppure `/v1/models`
+per LM Studio e llama.cpp. L'inferenza usa `/v1/chat/completions` per tutti i
+provider. LM Studio deve avere "Serve on Local Network" abilitato; un server
+llama.cpp deve ascoltare su `0.0.0.0`. Un URL non assoluto restituisce HTTP
+400; un endpoint non raggiungibile o non valido restituisce HTTP 502 con il
+dettaglio dell'errore. La verifica è limitata a dieci secondi.
 
 ### Che cosa fa esattamente l'estrazione semantica
 
@@ -519,17 +528,20 @@ idempotentemente.
 
 ### Semantic AI Output
 
-La pagina **Semantic AI Output** naviga i risultati prodotti dalla pipeline AI,
-inclusi gli output granulari. Filtra per dominio, modulo, package, motivo di
-triage, stato, file, metodo e testo della risposta.
+La pagina **Semantic AI Output** naviga i risultati prodotti dalla pipeline AI
+per il repository selezionato, inclusi gli output granulari. Filtra per dominio,
+modulo, package, motivo di triage, stato, file, metodo e testo della risposta.
+La pipeline Nodo 1 non genera risposte AI: eseguire l'estrazione semantica AI
+per popolare questa pagina.
 
 La lista è paginata; selezionando una riga si visualizzano risposta completa,
 classe, file e riga, dominio/modulo, modello, scope e timestamp. I riferimenti
 sorgente permettono di verificare direttamente l'evidenza usata dal modello.
 
 ```text
-GET /api/semantic-results
+GET /api/semantic-results?repository=nome-repository
 ```
+Senza `repository` l'API legge il precedente percorso globale `semantic/`.
 
 ### 7.8 Business discovery
 
@@ -770,7 +782,7 @@ Esempio minimo dopo una modifica Java:
 | Estrazione AI | POST | `/api/pipelines/semantic-extraction` | `repository`, `outputDirectory`, `aiNodeUrl` |
 | Catalogo AI | GET | `/api/pipelines/semantic-domains` | `repository` |
 | Candidati AI | GET | `/api/pipelines/semantic-candidates` | `domain`, `module`, `packagePrefix`, `triageReason`, `sourceFile`, `methodName`, `line`, `offset`, `limit` |
-| Output AI | GET | `/api/semantic-results` | `domain`, `module`, `packagePrefix`, `q`, `offset`, `limit` |
+| Output AI | GET | `/api/semantic-results` | `repository`, `domain`, `module`, `packagePrefix`, `q`, `offset`, `limit` |
 | Job AI corrente | GET | `/api/pipelines/semantic-extraction/jobs/current` | nessuno |
 | Avvio job AI | POST | `/api/pipelines/semantic-extraction/jobs` | parametri di semantic extraction |
 | Stato job AI | GET | `/api/pipelines/semantic-extraction/jobs/{id}` | id job |
@@ -862,7 +874,7 @@ Questi punti sono importanti per usare correttamente la piattaforma:
 
 Prima di avviare un'analisi:
 
-- [ ] JDK 21 o Docker disponibile;
+- [ ] JDK 25 o Docker disponibile;
 - [ ] PostgreSQL avviato;
 - [ ] Neo4j avviato se serve il graph loading;
 - [ ] password locali configurate;
@@ -884,6 +896,13 @@ disponibili. Supporta sia il plugin `docker compose` sia il comando
 avvia backend, frontend e Neo4j e monta il repository sorgente nel percorso
 `/input/legacy-app`.
 
+Lo script riutilizza Docker e Compose già presenti e li installa solo se
+mancano. Su sistemi APT installa pgvector per la versione di PostgreSQL rilevata.
+Se `apt-get update` segnala
+repository non validi o chiavi mancanti, correggere la configurazione APT e
+installare le chiavi ufficiali prima di riprovare; non disabilitare la verifica
+delle firme con `trusted=yes`.
+
 ```bash
 chmod +x start-reverse-code.sh
 ./start-reverse-code.sh /percorso/assoluto/repository-legacy
@@ -900,10 +919,15 @@ ANALYSIS_OUTPUT=/percorso/output \
 Lo script termina correttamente solo dopo aver verificato che
 `http://localhost:8081/api/system/status` sia raggiungibile.
 
+La Executive Dashboard aggiorna le statistiche quando viene riaperta dopo
+una pipeline. Il totale comprende i record JSONL con un tipo riconosciuto;
+le evidenze sorgente sono calcolate sui primi 500 record. La prima lettura
+può richiedere più tempo per artefatti di grandi dimensioni.
+
 ### Windows
 
 Lo script PowerShell configura l'applicazione **localmente**, senza Docker.
-Verifica o installa Java 21, Maven, Node.js e PostgreSQL; scarica inoltre
+Verifica o installa Java 25, Maven, Node.js e PostgreSQL; scarica inoltre
 Neo4j Community nel percorso `.runtime/`.
 
 Eseguire PowerShell dalla radice del progetto:
@@ -927,6 +951,11 @@ Sono necessari `winget`, App Installer e i permessi richiesti dagli installer
 dei pacchetti.
 
 ### Avviare le pipeline dal browser
+
+Durante la navigazione fra le pagine, i campi e i filtri delle pagine già
+visitate mantengono il loro stato fino alla ricarica o alla chiusura della
+scheda. La versione dell'applicazione mostrata nella Executive Dashboard
+proviene dal campo `version` di `legacy-platform-web/package.json`.
 
 1. aprire `http://localhost:5173`;
 2. selezionare **Pipeline Runner**;

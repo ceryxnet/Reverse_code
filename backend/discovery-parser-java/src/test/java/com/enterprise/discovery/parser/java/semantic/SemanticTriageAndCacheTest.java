@@ -2,6 +2,7 @@ package com.enterprise.discovery.parser.java.semantic;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class SemanticTriageAndCacheTest {
@@ -62,6 +64,60 @@ class SemanticTriageAndCacheTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void acceptsOpenAiCompatibleModelsAndChatEndpoint() throws Exception {
+        Path root = tempDir.resolve("openai-source");
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("Business.java"),
+                """
+                class Business {
+                    int validate(int value) {
+                        if (value < 0) return 0;
+                        if (value > 100) return 100;
+                        return value;
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(
+                new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange ->
+                respond(exchange, 200, "{\"data\":[{\"id\":\"local-model\"}]}"));
+        server.createContext("/v1/chat/completions", exchange -> {
+            String request = new String(exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8);
+            assertTrue(request.contains("\"stream\":false"));
+            assertTrue(request.contains("\"model\":\"local-model\""));
+            respond(exchange, 200,
+                    "{\"choices\":[{\"message\":{\"content\":\"{\\\"outcome\\\":\\\"valid\\\"}\"}}]}");
+        });
+        server.start();
+        try {
+            SemanticExtractionConfig config = new SemanticExtractionConfig(
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/",
+                    AiNodeProvider.LMSTUDIO, "local-model",
+                    Duration.ofSeconds(2), 1, 12000, 3, Duration.ofSeconds(1));
+
+            SemanticExtractionSummary summary = new SemanticTriageAndCache(config)
+                    .extract(root, tempDir.resolve("openai-output"));
+
+            assertEquals(1, summary.inferenceCalls());
+            assertEquals(0, summary.failures());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void normalizesOpenAiCompatibleModelLists() throws Exception {
+        var json = new ObjectMapper().readTree(
+                "{\"data\":[{\"id\":\"zeta\"},{\"id\":\"alpha\"},{\"id\":\"alpha\"}]}");
+
+        assertEquals(List.of("alpha", "zeta"),
+                AiNodeProvider.LMSTUDIO.extractModelNames(json));
+        assertEquals("http://localhost:1234/v1/models",
+                AiNodeProvider.LMSTUDIO.modelsEndpoint("http://localhost:1234///"));
     }
 
     @Test
@@ -120,5 +176,15 @@ class SemanticTriageAndCacheTest {
         assertTrue(parsed.path("response").asText()
                 .contains("\"quoted value\""));
         assertTrue(parsed.path("response").asText().contains("\\ slash"));
+    }
+
+    private static void respond(
+            com.sun.net.httpserver.HttpExchange exchange, int status, String body)
+            throws java.io.IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
     }
 }
