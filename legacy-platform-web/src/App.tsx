@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { version as appVersion } from '../package.json'
 import {
   Background,
   Controls,
@@ -127,10 +128,18 @@ function TooltipLabel({ text, description }: {
 
 function App() {
   const [view, setView] = useState<View>('dashboard')
+  const [visitedViews, setVisitedViews] = useState<Set<View>>(
+    () => new Set(['dashboard'])
+  )
   const [facts, setFacts] = useState<Fact[]>([])
   const [stats, setStats] = useState<PipelineStats | null>(null)
   const [error, setError] = useState('')
   const [statsError, setStatsError] = useState('')
+
+  function navigateTo(nextView: View) {
+    setVisitedViews((current) => new Set(current).add(nextView))
+    setView(nextView)
+  }
 
   useEffect(() => {
     if (view !== 'dashboard') return
@@ -166,7 +175,7 @@ function App() {
             <button
               className={view === item.id ? 'nav-item active' : 'nav-item'}
               key={item.id}
-              onClick={() => setView(item.id)}
+              onClick={() => navigateTo(item.id)}
             >
               {item.label}
             </button>
@@ -180,25 +189,30 @@ function App() {
             <p className="eyebrow">NODE 1 / CORE & DATA</p>
             <h1>{navigation.find((item) => item.id === view)?.label}</h1>
           </div>
-          <div className="status"><span /> Pipeline offline ready</div>
+          <div className="topbar-info">
+            {view === 'dashboard' && (
+              <span className="app-version">Versione {appVersion}</span>
+            )}
+            <div className="status"><span /> Pipeline offline ready</div>
+          </div>
         </header>
 
         {error && <div className="error-banner">{error}</div>}
 
-        {view === 'dashboard' && (
+        <div hidden={view !== 'dashboard'}>
           <Dashboard facts={facts} stats={stats} statsError={statsError} />
-        )}
-        {view === 'source' && <SourceExplorer />}
-        {view === 'graph' && <KnowledgeGraph />}
-        {view === 'flows' && <FlowViewer />}
-        {view === 'rules' && <BusinessRules facts={facts} />}
-        {view === 'db2' && <Db2Lineage facts={facts} />}
-        {view === 'ejb' && <EjbCatalog />}
-        {view === 'analysis' && <PipelineRunner />}
-        {view === 'semantic' && <SemanticResults />}
-        {view === 'ddd' && <ModernizationView />}
-        {view === 'documentation' && <DocumentationView />}
-        {view === 'chat' && <RagChat />}
+        </div>
+        {visitedViews.has('source') && <div hidden={view !== 'source'}><SourceExplorer /></div>}
+        {visitedViews.has('graph') && <div hidden={view !== 'graph'}><KnowledgeGraph /></div>}
+        {visitedViews.has('flows') && <div hidden={view !== 'flows'}><FlowViewer /></div>}
+        {visitedViews.has('rules') && <div hidden={view !== 'rules'}><BusinessRules facts={facts} /></div>}
+        {visitedViews.has('db2') && <div hidden={view !== 'db2'}><Db2Lineage facts={facts} /></div>}
+        {visitedViews.has('ejb') && <div hidden={view !== 'ejb'}><EjbCatalog /></div>}
+        {visitedViews.has('analysis') && <div hidden={view !== 'analysis'}><PipelineRunner /></div>}
+        {visitedViews.has('semantic') && <div hidden={view !== 'semantic'}><SemanticResults /></div>}
+        {visitedViews.has('ddd') && <div hidden={view !== 'ddd'}><ModernizationView /></div>}
+        {visitedViews.has('documentation') && <div hidden={view !== 'documentation'}><DocumentationView /></div>}
+        {visitedViews.has('chat') && <div hidden={view !== 'chat'}><RagChat /></div>}
       </main>
     </div>
   )
@@ -1414,6 +1428,36 @@ type SemanticScopeInput = {
   limit?: number
 }
 
+type AiProvider = 'ollama' | 'lmstudio' | 'llamacpp'
+
+const aiProviderDefaults: Record<AiProvider, string> = {
+  ollama: 'http://host.docker.internal:11434',
+  lmstudio: 'http://host.docker.internal:1234',
+  llamacpp: 'http://host.docker.internal:8080'
+}
+
+const aiSetupSessionKey = 'reverse-code.ai-setup'
+
+function readAiSetupSession(): { provider: AiProvider; url: string } {
+  try {
+    const parsed = JSON.parse(
+      window.sessionStorage.getItem(aiSetupSessionKey) || '{}'
+    ) as { provider?: unknown; url?: unknown }
+    const provider: AiProvider = parsed.provider === 'lmstudio'
+      || parsed.provider === 'llamacpp'
+      ? parsed.provider
+      : 'ollama'
+    return {
+      provider,
+      url: typeof parsed.url === 'string' && parsed.url.trim()
+        ? parsed.url
+        : aiProviderDefaults[provider]
+    }
+  } catch {
+    return { provider: 'ollama', url: aiProviderDefaults.ollama }
+  }
+}
+
 const semanticCatalogSessionKey = 'reverse-code.semantic-catalog'
 
 function readSemanticCatalogSession(): {
@@ -1598,11 +1642,13 @@ async function postPipeline(
 
 function PipelineRunner() {
   const [savedCatalog] = useState(readSemanticCatalogSession)
+  const [savedAiSetup] = useState(readAiSetupSession)
   const [repositories, setRepositories] = useState<RepositoryOption[]>([])
   const [repositoriesLoading, setRepositoriesLoading] = useState(true)
   const [repository, setRepository] = useState('')
   const [output, setOutput] = useState('')
-  const [aiNodeUrl, setAiNodeUrl] = useState('http://host.docker.internal:11434')
+  const [aiProvider, setAiProvider] = useState<AiProvider>(savedAiSetup.provider)
+  const [aiNodeUrl, setAiNodeUrl] = useState(savedAiSetup.url)
   const [aiModels, setAiModels] = useState<string[]>([])
   const [aiModel, setAiModel] = useState('')
   const [aiModelsLoading, setAiModelsLoading] = useState(false)
@@ -1626,6 +1672,13 @@ function PipelineRunner() {
   const [running, setRunning] = useState<'node1' | 'ai' | null>(null)
   const [semanticJob, setSemanticJob] = useState<SemanticJob | null>(null)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    sessionStorage.setItem(aiSetupSessionKey, JSON.stringify({
+      provider: aiProvider,
+      url: aiNodeUrl
+    }))
+  }, [aiProvider, aiNodeUrl])
 
   useEffect(() => {
     let disposed = false
@@ -1747,6 +1800,7 @@ function PipelineRunner() {
     const params = semanticScope(scopeOverrides)
     params.set('repository', repository.trim())
     params.set('outputDirectory', output.trim() + '/semantic')
+    params.set('provider', aiProvider)
     params.set('aiNodeUrl', aiNodeUrl.trim())
     params.set('modelName', aiModel.trim())
     try {
@@ -1931,10 +1985,23 @@ function PipelineRunner() {
     setAiModelsLoading(true)
     setError('')
     try {
-      const params = new URLSearchParams({ aiNodeUrl: aiNodeUrl.trim() })
-      const models = await getJson<string[]>(
-        `/api/pipelines/semantic-models?${params}`
-      )
+      const params = new URLSearchParams({
+        aiNodeUrl: aiNodeUrl.trim(),
+        provider: aiProvider
+      })
+      const response = await fetch(`/api/pipelines/semantic-models?${params}`)
+      const payload = await response.text()
+      if (!response.ok) {
+        let message = payload
+        try {
+          const errorBody = JSON.parse(payload) as { message?: string; error?: string }
+          message = errorBody.message || errorBody.error || payload
+        } catch {
+          // Plain-text error responses are displayed as returned by the backend.
+        }
+        throw new Error(message || `Impossibile interrogare il Nodo AI: HTTP ${response.status}`)
+      }
+      const models = JSON.parse(payload) as string[]
       setAiModels(models)
       setAiModel((current) => models.includes(current) ? current : models[0] || '')
       if (models.length === 0) {
@@ -2022,21 +2089,46 @@ function PipelineRunner() {
         </form>
       </div>
 
-      <div className="panel ai-runner">
+      <div className="panel ai-setup">
         <div className="panel-header">
           <div>
-            <p className="eyebrow">NODO AI / ANALISI SEMANTICA</p>
-            <h2>Estrazione semantica e scope granulari</h2>
+            <p className="eyebrow">SETUP AI</p>
+            <h2>Connessione al nodo AI locale</h2>
           </div>
           <span className="runner-count">
-            {aiCatalog.length > 0 ? `${aiCatalog.length} gruppi caricati` : 'Catalogo non caricato'}
+            {aiModels.length > 0 ? `${aiModels.length} modelli disponibili` : 'Nessun modello caricato'}
           </span>
         </div>
         <form className="runner-form" onSubmit={(event) => event.preventDefault()}>
           <label>
             <TooltipLabel
+              text="Provider AI"
+              description="Motore AI locale. Tutti i provider usano l'API OpenAI compatibile per l'inferenza."
+            />
+            <select
+              value={aiProvider}
+              onChange={(event) => {
+                const nextProvider = event.target.value as AiProvider
+                const currentWasDefault = Object.values(aiProviderDefaults)
+                  .includes(aiNodeUrl.trim())
+                setAiProvider(nextProvider)
+                if (!aiNodeUrl.trim() || currentWasDefault) {
+                  setAiNodeUrl(aiProviderDefaults[nextProvider])
+                }
+                setAiModels([])
+                setAiModel('')
+              }}
+              disabled={running !== null}
+            >
+              <option value="ollama">Ollama</option>
+              <option value="lmstudio">LM Studio</option>
+              <option value="llamacpp">llama.cpp</option>
+            </select>
+          </label>
+          <label>
+            <TooltipLabel
               text="URL Nodo AI"
-              description="Endpoint Ollama o llama.cpp. Da container usare host.docker.internal per un servizio sull'host."
+              description="Endpoint del provider selezionato. Da container usare host.docker.internal per un servizio sull'host."
             />
             <input
               value={aiNodeUrl}
@@ -2045,7 +2137,7 @@ function PipelineRunner() {
                 setAiModels([])
                 setAiModel('')
               }}
-              placeholder="http://host.docker.internal:11434"
+              placeholder={aiProviderDefaults[aiProvider]}
               disabled={running !== null}
               required
             />
@@ -2054,7 +2146,7 @@ function PipelineRunner() {
             <label>
               <TooltipLabel
                 text="Modello AI"
-                description="Elenco recuperato dall'endpoint /api/tags del Nodo AI selezionato."
+                description="Elenco normalizzato recuperato dal provider AI selezionato."
               />
               <select
                 value={aiModel}
@@ -2082,6 +2174,20 @@ function PipelineRunner() {
               {aiModelsLoading ? 'Caricamento…' : 'Carica modelli'}
             </button>
           </div>
+        </form>
+      </div>
+
+      <div className="panel ai-runner">
+        <div className="panel-header">
+          <div>
+            <p className="eyebrow">NODO AI / ANALISI SEMANTICA</p>
+            <h2>Estrazione semantica e scope granulari</h2>
+          </div>
+          <span className="runner-count">
+            {aiCatalog.length > 0 ? `${aiCatalog.length} gruppi caricati` : 'Catalogo non caricato'}
+          </span>
+        </div>
+        <form className="runner-form" onSubmit={(event) => event.preventDefault()}>
           <section className="ai-scope">
             <div className="ai-scope-header">
               <div>
@@ -2237,7 +2343,7 @@ function PipelineRunner() {
             type="button"
             disabled={running !== null || !aiModel || !repository}
             onClick={() => void executeSteps('ai')}
-            title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama o llama.cpp raggiungibile."
+            title="Esegue solo i metodi AI selezionati dallo scope corrente; richiede Ollama, LM Studio o llama.cpp raggiungibile."
           >
             {running === 'ai' ? 'Nodo AI in esecuzione…' : 'Esegui estrazione semantica AI'}
           </button>

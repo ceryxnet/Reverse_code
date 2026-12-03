@@ -28,6 +28,8 @@ button, input { font: inherit; }
 .main { min-width: 0; }
 .topbar { height: 88px; border-bottom: 1px solid #18364a; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; background: rgba(7, 17, 31, .65); }
 .topbar h1 { margin: 3px 0 0; font-size: 22px; }
+.topbar-info { display: flex; align-items: center; gap: 12px; }
+.app-version { color: #99b0bc; font-size: 12px; white-space: nowrap; }
 .eyebrow { margin: 0; color: #679aab; font-size: 10px; letter-spacing: .16em; font-weight: 800; }
 .status { border: 1px solid #1b4658; border-radius: 999px; padding: 8px 12px; color: #99b0bc; font-size: 12px; }
 .status span { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #55c895; margin-right: 7px; box-shadow: 0 0 10px #55c895; }
@@ -161,7 +163,10 @@ td { color: #bed0d8; }
 .pipeline-runner { padding: 24px 32px; display: grid; gap: 18px; grid-template-columns: 1fr; }
 .pipeline-runner .panel { margin: 0; }
 .node1-runner { grid-row: 1; }
-.ai-runner { grid-row: 2; }
+.ai-setup { grid-row: 2; }
+.ai-setup .runner-form { grid-template-columns: minmax(180px, .45fr) minmax(260px, 1fr); }
+.ai-setup .ai-model-picker { grid-column: 1 / -1; }
+.ai-runner { grid-row: 3; }
 .runner-error-wide { grid-column: 1 / -1; margin: 0; }
 .runner-count { color: #20c4d8; font-size: 13px; font-weight: 800; }
 .panel-actions { display: flex; align-items: center; gap: 12px; }
@@ -297,6 +302,8 @@ td { color: #bed0d8; }
   .ai-scope-grid { grid-template-columns: 1fr; }
   .ai-scope-header { align-items: stretch; flex-direction: column; }
   .ai-model-picker { grid-template-columns: 1fr; }
+  .ai-setup .runner-form { grid-template-columns: 1fr; }
+  .ai-setup .ai-model-picker { grid-column: auto; }
   .flow-filters { grid-template-columns: 1fr 1fr; }
   .flow-card { grid-template-columns: 1fr; }
   .flow-card b { min-height: 28px; transform: rotate(90deg); }
@@ -309,6 +316,8 @@ td { color: #bed0d8; }
 }
 
 @media (max-width: 600px) {
+  .topbar { height: auto; min-height: 88px; padding: 16px; flex-wrap: wrap; gap: 12px; }
+  .topbar-info { flex-wrap: wrap; }
   .semantic-filter-grid { grid-template-columns: 1fr; }
   .flow-filters { grid-template-columns: 1fr; }
   .semantic-overview { flex-wrap: wrap; }

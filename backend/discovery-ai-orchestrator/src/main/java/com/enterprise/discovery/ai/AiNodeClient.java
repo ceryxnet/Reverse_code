@@ -77,23 +77,7 @@ public final class AiNodeClient {
                         Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", userPrompt)),
                 "temperature", 0,
-                "response_format", Map.of(
-                        "type", "json_schema",
-                        "json_schema", Map.of(
-                                "name", "semantic_extraction",
-                                "strict", true,
-                                "schema", Map.of(
-                                        "type", "object",
-                                        "properties", Map.of(
-                                                "businessRules", Map.of("type", "array",
-                                                        "items", Map.of("type", "string")),
-                                                "validations", Map.of("type", "array",
-                                                        "items", Map.of("type", "string")),
-                                                "formula", Map.of("type", "string"),
-                                                "outcome", Map.of("type", "string")),
-                                        "required", java.util.List.of(
-                                                "businessRules", "validations", "formula", "outcome"),
-                                        "additionalProperties", false))));
+                "stream", false);
         String payload;
         try {
             payload = MAPPER.writeValueAsString(body);

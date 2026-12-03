@@ -89,4 +89,5 @@ class PipelineIntegrationTest {
                 .andExpect(jsonPath("$.unchangedFiles").value(1))
                 .andExpect(jsonPath("$.modifiedFiles").value(0));
     }
+
 }

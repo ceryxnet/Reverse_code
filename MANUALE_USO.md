@@ -431,12 +431,18 @@ Il caricamento usa `MERGE`, quindi le riesecuzioni sono pensate per essere idemp
 ### 7.7 Estrazione semantica con nodo AI
 
 Il nodo AI è opzionale per le fasi precedenti, ma necessario per questa fase.
-Se Ollama gira sull'host e il backend gira in Docker, usare
-`host.docker.internal`: `127.0.0.1` all'interno del container identifica il
-container stesso. Verificare prima la disponibilità:
+La sezione **SETUP AI** del Pipeline Runner supporta Ollama, LM Studio e
+llama.cpp. Le URL predefinite sono rispettivamente
+`http://host.docker.internal:11434`, `http://host.docker.internal:1234` e
+`http://host.docker.internal:8080`. Se il server gira sull'host e il backend
+in Docker, usare `host.docker.internal`: `127.0.0.1` nel container identifica
+il container stesso. Verificare prima la disponibilità:
 
 ```bash
+# Ollama
 curl -fsS http://127.0.0.1:11434/api/tags
+# LM Studio o llama.cpp
+curl -fsS http://127.0.0.1:1234/v1/models
 ```
 
 Avviare l'analisi:
@@ -445,7 +451,9 @@ Avviare l'analisi:
 curl -fsS -X POST \
   --data-urlencode "repository=/input/legacy-app" \
   --data-urlencode "outputDirectory=/app/rag-output/semantic" \
+  --data-urlencode "provider=ollama" \
   --data-urlencode "aiNodeUrl=http://host.docker.internal:11434" \
+  --data-urlencode "modelName=qwen2.5-coder:7b-instruct" \
   http://localhost:8081/api/pipelines/semantic-extraction
 ```
 
@@ -461,11 +469,12 @@ La fase:
 - applica timeout, retry e circuit breaker;
 - salva le risposte riuscite nella cache SHA-256.
 
-Prima del triage e dell'inferenza viene verificato `/api/tags`. Un URL non
-assoluto restituisce HTTP 400; un endpoint non raggiungibile o non valido
-restituisce HTTP 502 con il dettaglio dell'errore. La verifica è limitata a
-dieci secondi, quindi il runner mostra subito il fallimento invece di attendere
-la scansione del repository.
+Prima del triage viene verificato `/api/tags` per Ollama oppure `/v1/models`
+per LM Studio e llama.cpp. L'inferenza usa `/v1/chat/completions` per tutti i
+provider. LM Studio deve avere "Serve on Local Network" abilitato; un server
+llama.cpp deve ascoltare su `0.0.0.0`. Un URL non assoluto restituisce HTTP
+400; un endpoint non raggiungibile o non valido restituisce HTTP 502 con il
+dettaglio dell'errore. La verifica è limitata a dieci secondi.
 
 ### Che cosa fa esattamente l'estrazione semantica
 
@@ -942,6 +951,11 @@ Sono necessari `winget`, App Installer e i permessi richiesti dagli installer
 dei pacchetti.
 
 ### Avviare le pipeline dal browser
+
+Durante la navigazione fra le pagine, i campi e i filtri delle pagine già
+visitate mantengono il loro stato fino alla ricarica o alla chiusura della
+scheda. La versione dell'applicazione mostrata nella Executive Dashboard
+proviene dal campo `version` di `legacy-platform-web/package.json`.
 
 1. aprire `http://localhost:5173`;
 2. selezionare **Pipeline Runner**;
