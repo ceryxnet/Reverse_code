@@ -135,6 +135,54 @@ function App() {
   const [stats, setStats] = useState<PipelineStats | null>(null)
   const [error, setError] = useState('')
   const [statsError, setStatsError] = useState('')
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [selectedRepository, setSelectedRepository] = useState(
+    () => sessionStorage.getItem('reverse-code.selected-repository') ?? ''
+  )
+
+  const repositoryOption = repositories.find(
+    (item) => item.sourcePath === selectedRepository
+  )
+  const repositoryName = repositoryOption?.name ?? ''
+
+  useEffect(() => {
+    let disposed = false
+    const loadRepositories = () =>
+      getJson<{ repositories: RepositoryOption[] }>('/api/pipelines/repositories')
+      .then((result) => {
+        if (disposed) return
+        setRepositories(result.repositories)
+        setSelectedRepository((current) =>
+          result.repositories.some((item) => item.sourcePath === current)
+            ? current
+            : result.repositories[0]?.sourcePath ?? ''
+        )
+      })
+      .catch((caught: unknown) => {
+        if (!disposed) setError(
+          caught instanceof Error
+            ? caught.message
+            : 'Impossibile caricare i repository'
+        )
+      })
+    void loadRepositories()
+    const timer = window.setInterval(() => void loadRepositories(), 15_000)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (selectedRepository) {
+      sessionStorage.setItem(
+        'reverse-code.selected-repository',
+        selectedRepository
+      )
+    } else {
+      sessionStorage.removeItem('reverse-code.selected-repository')
+    }
+  }, [selectedRepository])
 
   function navigateTo(nextView: View) {
     setVisitedViews((current) => new Set(current).add(nextView))
@@ -147,18 +195,24 @@ function App() {
     setError('')
     setStatsError('')
     setStats(null)
-    getJson<Fact[]>('/api/pipeline/facts?limit=500').then((pipelineFacts) => {
+    const repositoryQuery = new URLSearchParams({
+      limit: '500',
+      repository: repositoryName
+    })
+    getJson<Fact[]>(`/api/pipeline/facts?${repositoryQuery}`).then((pipelineFacts) => {
       if (!disposed) setFacts(pipelineFacts)
     }).catch((caught: unknown) => {
       if (!disposed) setError(caught instanceof Error ? caught.message : 'Unable to load pipeline facts')
     })
-    getJson<PipelineStats>('/api/pipeline/stats').then((pipelineStats) => {
+    getJson<PipelineStats>(
+      `/api/pipeline/stats?repository=${encodeURIComponent(repositoryName)}`
+    ).then((pipelineStats) => {
       if (!disposed) setStats(pipelineStats)
     }).catch((caught: unknown) => {
       if (!disposed) setStatsError(caught instanceof Error ? caught.message : 'Unable to load pipeline statistics')
     })
     return () => { disposed = true }
-  }, [view])
+  }, [view, repositoryName])
 
   return (
     <div className="app-shell">
@@ -194,6 +248,19 @@ function App() {
               <span className="app-version">Versione {appVersion}</span>
             )}
             <div className="status"><span /> Pipeline offline ready</div>
+            <select
+              className="global-repository-select"
+              aria-label="Repository attivo"
+              value={selectedRepository}
+              onChange={(event) => setSelectedRepository(event.target.value)}
+            >
+              <option value="">Seleziona repository</option>
+              {repositories.map((item) => (
+                <option key={item.name} value={item.sourcePath}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
           </div>
         </header>
 
@@ -202,17 +269,42 @@ function App() {
         <div hidden={view !== 'dashboard'}>
           <Dashboard facts={facts} stats={stats} statsError={statsError} />
         </div>
-        {visitedViews.has('source') && <div hidden={view !== 'source'}><SourceExplorer /></div>}
+        {visitedViews.has('source') && <div hidden={view !== 'source'}>
+          <SourceExplorer key={repositoryName} repository={repositoryName} />
+        </div>}
         {visitedViews.has('graph') && <div hidden={view !== 'graph'}><KnowledgeGraph /></div>}
-        {visitedViews.has('flows') && <div hidden={view !== 'flows'}><FlowViewer /></div>}
-        {visitedViews.has('rules') && <div hidden={view !== 'rules'}><BusinessRules facts={facts} /></div>}
-        {visitedViews.has('db2') && <div hidden={view !== 'db2'}><Db2Lineage facts={facts} /></div>}
-        {visitedViews.has('ejb') && <div hidden={view !== 'ejb'}><EjbCatalog /></div>}
-        {visitedViews.has('analysis') && <div hidden={view !== 'analysis'}><PipelineRunner /></div>}
-        {visitedViews.has('semantic') && <div hidden={view !== 'semantic'}><SemanticResults /></div>}
-        {visitedViews.has('ddd') && <div hidden={view !== 'ddd'}><ModernizationView /></div>}
-        {visitedViews.has('documentation') && <div hidden={view !== 'documentation'}><DocumentationView /></div>}
-        {visitedViews.has('chat') && <div hidden={view !== 'chat'}><RagChat /></div>}
+        {visitedViews.has('flows') && <div hidden={view !== 'flows'}>
+          <FlowViewer key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('rules') && <div hidden={view !== 'rules'}>
+          <BusinessRules key={repositoryName} repository={repositoryName} facts={facts} />
+        </div>}
+        {visitedViews.has('db2') && <div hidden={view !== 'db2'}>
+          <Db2Lineage key={repositoryName} repository={repositoryName} facts={facts} />
+        </div>}
+        {visitedViews.has('ejb') && <div hidden={view !== 'ejb'}>
+          <EjbCatalog key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('analysis') && <div hidden={view !== 'analysis'}>
+          <PipelineRunner
+            key={selectedRepository}
+            repositories={repositories}
+            repository={selectedRepository}
+            onRepositoryChange={setSelectedRepository}
+          />
+        </div>}
+        {visitedViews.has('semantic') && <div hidden={view !== 'semantic'}>
+          <SemanticResults key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('ddd') && <div hidden={view !== 'ddd'}>
+          <ModernizationView key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('documentation') && <div hidden={view !== 'documentation'}>
+          <DocumentationView key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('chat') && <div hidden={view !== 'chat'}>
+          <RagChat key={repositoryName} repository={repositoryName} />
+        </div>}
       </main>
     </div>
   )
@@ -339,9 +431,7 @@ type SourceContent = {
   message?: string
 }
 
-function SourceExplorer() {
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repository, setRepository] = useState('')
+function SourceExplorer({ repository }: { repository: string }) {
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
   const [page, setPage] = useState(0)
@@ -394,24 +484,6 @@ function SourceExplorer() {
   }
 
   useEffect(() => {
-    const loadRepositories = async () => {
-      try {
-        const result = await getJson<{ repositories: RepositoryOption[] }>(
-          '/api/pipelines/repositories'
-        )
-        setRepositories(result.repositories)
-        setRepository(result.repositories[0]?.name ?? '')
-      } catch (caught) {
-        setError(caught instanceof Error
-          ? caught.message
-          : 'Impossibile caricare i repository')
-        setLoading(false)
-      }
-    }
-    void loadRepositories()
-  }, [])
-
-  useEffect(() => {
     if (!repository) return
     setPage(0)
     setSelected(null)
@@ -428,16 +500,7 @@ function SourceExplorer() {
           <h2>Repository File Explorer</h2>
         </div>
         <div className="source-filters">
-          <select
-            value={repository}
-            onChange={(event) => setRepository(event.target.value)}
-            aria-label="Repository sorgenti"
-          >
-            <option value="">Seleziona repository</option>
-            {repositories.map((item) => (
-              <option key={item.name} value={item.name}>{item.name}</option>
-            ))}
-          </select>
+          <span className="kind">{repository || 'Repository non selezionato'}</span>
           <input
             className="search"
             value={search}
@@ -963,9 +1026,7 @@ function radialPosition(index: number, total: number, radiusX: number, radiusY: 
   }
 }
 
-function FlowViewer() {
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repository, setRepository] = useState('')
+function FlowViewer({ repository }: { repository: string }) {
   const [query, setQuery] = useState('')
   const [action, setAction] = useState('')
   const [service, setService] = useState('')
@@ -1028,24 +1089,6 @@ function FlowViewer() {
   }
 
   useEffect(() => {
-    const loadRepositories = async () => {
-      try {
-        const result = await getJson<{ repositories: RepositoryOption[] }>(
-          '/api/pipelines/repositories'
-        )
-        setRepositories(result.repositories)
-        setRepository(result.repositories[0]?.name ?? '')
-      } catch (caught) {
-        setLoadError(caught instanceof Error
-          ? caught.message
-          : 'Impossibile caricare i repository')
-        setLoading(false)
-      }
-    }
-    void loadRepositories()
-  }, [])
-
-  useEffect(() => {
     if (!repository) return
     setPage(0)
     void loadFlows(0)
@@ -1070,14 +1113,7 @@ function FlowViewer() {
         </div>
       </div>
       <div className="flow-filters">
-        <select value={repository} onChange={(event) =>
-          setRepository(event.target.value)
-        }>
-          <option value="">Seleziona repository</option>
-          {repositories.map((item) => (
-            <option key={item.name} value={item.name}>{item.name}</option>
-          ))}
-        </select>
+        <span className="kind">{repository || 'Repository non selezionato'}</span>
         <input
           className="search"
           value={query}
@@ -1174,7 +1210,10 @@ function FlowViewer() {
   )
 }
 
-function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
+function BusinessRules({
+  repository,
+  facts: _facts
+}: { repository: string; facts: Fact[] }) {
   const [rules, setRules] = useState<Fact[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -1184,7 +1223,7 @@ function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
     setError('')
     try {
       const concepts = await getJson<Fact[]>(
-        `/api/pipeline/facts?kind=BUSINESS_CONCEPT&limit=5000&t=${Date.now()}`
+        `/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=BUSINESS_CONCEPT&limit=5000&t=${Date.now()}`
       )
       setRules(concepts.filter((concept) =>
         concept.conceptKind === 'BUSINESS_RULE'
@@ -1200,7 +1239,7 @@ function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
 
   useEffect(() => {
     void loadRules()
-  }, [])
+  }, [repository])
 
   return (
     <section className="panel business-rules">
@@ -1261,7 +1300,10 @@ function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
   )
 }
 
-function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
+function Db2Lineage({
+  repository,
+  facts: _facts
+}: { repository: string; facts: Fact[] }) {
   const [rows, setRows] = useState<Fact[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -1269,7 +1311,7 @@ function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
   const loadRows = () => {
     setLoading(true)
     setLoadError('')
-    return getJson<Fact[]>(`/api/pipeline/facts?kind=DB2_QUERY&limit=5000&t=${Date.now()}`)
+    return getJson<Fact[]>(`/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=DB2_QUERY&limit=5000&t=${Date.now()}`)
       .then(setRows)
       .catch((caught: unknown) => {
         setLoadError(caught instanceof Error
@@ -1281,7 +1323,7 @@ function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
 
   useEffect(() => {
     void loadRows()
-  }, [])
+  }, [repository])
 
   return (
     <section className="panel">
@@ -1319,21 +1361,21 @@ function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
   )
 }
 
-function EjbCatalog() {
+function EjbCatalog({ repository }: { repository: string }) {
   const [beans, setBeans] = useState<Fact[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
     Promise.all([
-      getJson<Fact[]>('/api/pipeline/facts?kind=EJB_BEAN&limit=500'),
-      getJson<Fact[]>('/api/pipeline/facts?kind=EJB_BINDING&limit=500')
+      getJson<Fact[]>(`/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=EJB_BEAN&limit=500`),
+      getJson<Fact[]>(`/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=EJB_BINDING&limit=500`)
     ]).then(([annotated, descriptors]) => {
       setBeans([...annotated, ...descriptors])
     }).catch((caught: unknown) => {
       setLoadError(caught instanceof Error ? caught.message : 'Unable to load EJB facts')
     }).finally(() => setLoading(false))
-  }, [])
+  }, [repository])
 
   return (
     <section className="panel">
@@ -1644,12 +1686,18 @@ async function postPipeline(
   return body
 }
 
-function PipelineRunner() {
+function PipelineRunner({
+  repositories,
+  repository,
+  onRepositoryChange
+}: {
+  repositories: RepositoryOption[]
+  repository: string
+  onRepositoryChange: (repository: string) => void
+}) {
   const [savedCatalog] = useState(readSemanticCatalogSession)
   const [savedAiSetup] = useState(readAiSetupSession)
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repositoriesLoading, setRepositoriesLoading] = useState(true)
-  const [repository, setRepository] = useState('')
+  const repositoriesLoading = repositories.length === 0
   const [output, setOutput] = useState('')
   const [aiProvider, setAiProvider] = useState<AiProvider>(savedAiSetup.provider)
   const [aiNodeUrl, setAiNodeUrl] = useState(savedAiSetup.url)
@@ -1669,7 +1717,7 @@ function PipelineRunner() {
   const [aiSource, setAiSource] = useState('')
   const [aiMethod, setAiMethod] = useState('')
   const [aiOffset, setAiOffset] = useState(0)
-  const [aiLimit, setAiLimit] = useState(100)
+  const [aiLimit, setAiLimit] = useState(5000)
   const [runs, setRuns] = useState<PipelineRun[]>(
     pipelineSteps.map((step) => ({ label: step.label, status: 'pending' }))
   )
@@ -1685,43 +1733,22 @@ function PipelineRunner() {
   }, [aiProvider, aiNodeUrl])
 
   useEffect(() => {
-    let disposed = false
-    const loadRepositories = async () => {
-      setRepositoriesLoading(true)
-      try {
-        const result = await getJson<{ repositories: RepositoryOption[] }>(
-          '/api/pipelines/repositories'
-        )
-        if (disposed) return
-        setRepositories(result.repositories)
-        const savedName = savedCatalog?.repository
-          .replace(/[\\/]+$/, '')
-          .split(/[\\/]/)
-          .pop()
-        const selected = result.repositories.find((item) =>
-          item.sourcePath === savedCatalog?.repository || item.name === savedName
-        ) ?? result.repositories[0]
-        if (selected) {
-          setRepository(selected.sourcePath)
-          setOutput(selected.outputDirectory)
-        } else {
-          setError('Nessun repository di primo livello trovato nel volume SOURCE_REPOSITORY.')
-        }
-      } catch (caught) {
-        if (!disposed) {
-          setError(caught instanceof Error
-            ? caught.message
-            : 'Impossibile elencare i repository montati nel container')
-        }
-      } finally {
-        if (!disposed) setRepositoriesLoading(false)
-      }
-    }
-    void loadRepositories()
-    return () => {
-      disposed = true
-    }
-  }, [])
+    const selected = repositories.find((item) => item.sourcePath === repository)
+    setOutput(selected?.outputDirectory ?? '')
+    setAiCatalog([])
+    setAiCandidates([])
+    setAiCandidatesLoaded(false)
+    setAiDomain('')
+    setAiModule('')
+    setAiPackage('')
+    setAiReason('')
+    setAiSource('')
+    setAiMethod('')
+    setAiOffset(0)
+    setRuns(pipelineSteps.map((step) => ({ label: step.label, status: 'pending' })))
+    sessionStorage.removeItem(semanticCatalogSessionKey)
+    if (repository) void loadAiCatalog()
+  }, [repository])
 
   function semanticScope(
       overrides: SemanticScopeInput = {}): URLSearchParams {
@@ -1988,7 +2015,7 @@ function PipelineRunner() {
     setAiCatalogLoading(true)
     setError('')
     try {
-      const params = semanticScope({ limit: Math.min(aiLimit, 500), offset: 0 })
+      const params = semanticScope({ limit: aiLimit, offset: 0 })
       params.set('repository', repository.trim())
       setAiCandidates(await getJson<SemanticCandidate[]>(
         `/api/pipelines/semantic-candidates?${params}`
@@ -2068,8 +2095,7 @@ function PipelineRunner() {
                 const selected = repositories.find(
                   (item) => item.sourcePath === event.target.value
                 )
-                setRepository(selected?.sourcePath ?? '')
-                setOutput(selected?.outputDirectory ?? '')
+                onRepositoryChange(selected?.sourcePath ?? '')
               }}
               disabled={running !== null || repositoriesLoading}
               required
@@ -2578,9 +2604,7 @@ type SemanticResultsPage = {
   malformedLines?: number
 }
 
-function SemanticResults() {
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repository, setRepository] = useState('')
+function SemanticResults({ repository }: { repository: string }) {
   const [domain, setDomain] = useState('')
   const [moduleName, setModuleName] = useState('')
   const [packagePrefix, setPackagePrefix] = useState('')
@@ -2599,21 +2623,21 @@ function SemanticResults() {
   const [error, setError] = useState('')
   const requestId = useRef(0)
 
-  async function load(nextPage = page) {
+  async function load(nextPage = page, resetFilters = false) {
     if (!repository) return
     const currentRequest = ++requestId.current
     setLoading(true)
     setError('')
     const params = new URLSearchParams({
       repository,
-      domain,
-      module: moduleName,
-      packagePrefix,
-      triageReason,
-      sourceFile,
-      methodName,
-      status,
-      q: search,
+      domain: resetFilters ? '' : domain,
+      module: resetFilters ? '' : moduleName,
+      packagePrefix: resetFilters ? '' : packagePrefix,
+      triageReason: resetFilters ? '' : triageReason,
+      sourceFile: resetFilters ? '' : sourceFile,
+      methodName: resetFilters ? '' : methodName,
+      status: resetFilters ? '' : status,
+      q: resetFilters ? '' : search,
       offset: String(nextPage * 25),
       limit: '25',
       t: Date.now().toString()
@@ -2640,31 +2664,19 @@ function SemanticResults() {
   }
 
   useEffect(() => {
-    let disposed = false
-    getJson<{ repositories: RepositoryOption[] }>('/api/pipelines/repositories')
-      .then((loaded) => {
-        if (disposed) return
-        setRepositories(loaded.repositories)
-        if (loaded.repositories.length) setRepository(loaded.repositories[0].name)
-        else {
-          setLoading(false)
-          setError('Nessun repository disponibile nel volume sorgenti.')
-        }
-      })
-      .catch((caught: unknown) => {
-        if (disposed) return
-        setLoading(false)
-        setError(caught instanceof Error ? caught.message : 'Impossibile caricare i repository')
-      })
-    return () => { disposed = true }
-  }, [])
-
-  useEffect(() => {
     if (!repository) return
+    setDomain('')
+    setModuleName('')
+    setPackagePrefix('')
+    setTriageReason('')
+    setStatus('')
+    setSourceFile('')
+    setMethodName('')
+    setSearch('')
     setPage(0)
     setSelected(null)
     setResult({ total: 0, offset: 0, limit: 25, items: [], scopes: {}, domains: [], modules: [] })
-    void load(0)
+    void load(0, true)
     return () => { requestId.current++ }
   }, [repository])
 
@@ -2697,22 +2709,9 @@ function SemanticResults() {
           <select
             aria-label="Repository output semantici"
             value={repository}
-            onChange={(event) => {
-              setDomain('')
-              setModuleName('')
-              setPackagePrefix('')
-              setTriageReason('')
-              setStatus('')
-              setSourceFile('')
-              setMethodName('')
-              setSearch('')
-              setRepository(event.target.value)
-            }}
+            disabled
           >
-            <option value="" disabled>Seleziona repository</option>
-            {repositories.map((item) => (
-              <option key={item.name} value={item.name}>{item.name}</option>
-            ))}
+            <option value={repository}>{repository || 'Repository non selezionato'}</option>
           </select>
           <input
             className="search"
@@ -2738,6 +2737,7 @@ function SemanticResults() {
           <select value={triageReason} onChange={(event) => setTriageReason(event.target.value)}>
             <option value="">Tutte le ragioni triage</option>
             <option value="DB_ACCESS">DB_ACCESS</option>
+            <option value="EJB_BUSINESS">EJB_BUSINESS</option>
             <option value="COMPLEXITY">COMPLEXITY</option>
             <option value="ANNOTATED_BUSINESS">ANNOTATED_BUSINESS</option>
             <option value="AI_RESULT">AI_RESULT legacy</option>
@@ -2906,7 +2906,7 @@ type DddPage = {
   contracts: string[]
 }
 
-function ModernizationView() {
+function ModernizationView({ repository }: { repository: string }) {
   const [domain, setDomain] = useState('')
   const [kind, setKind] = useState('')
   const [query, setQuery] = useState('')
@@ -2919,12 +2919,15 @@ function ModernizationView() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  async function load(nextPage = page) {
+  async function load(nextPage = page, resetFilters = false) {
     setLoading(true)
     setError('')
     try {
       const params = new URLSearchParams({
-        domain, kind, q: query,
+        repository,
+        domain: resetFilters ? '' : domain,
+        kind: resetFilters ? '' : kind,
+        q: resetFilters ? '' : query,
         offset: String(nextPage * 100),
         limit: '100'
       })
@@ -2940,7 +2943,14 @@ function ModernizationView() {
     }
   }
 
-  useEffect(() => { void load(0) }, [])
+  useEffect(() => {
+    setDomain('')
+    setKind('')
+    setQuery('')
+    setPage(0)
+    setSelected(null)
+    void load(0, true)
+  }, [repository])
   const pages = Math.max(1, Math.ceil(data.total / 100))
 
   return (
@@ -3050,7 +3060,7 @@ type DocumentationPage = {
   categories: Record<string, number>
 }
 
-function DocumentationView() {
+function DocumentationView({ repository }: { repository: string }) {
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
   const [data, setData] = useState<DocumentationPage>({
@@ -3061,11 +3071,16 @@ function DocumentationView() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  async function load() {
+  async function load(resetFilters = false) {
     setLoading(true)
     setError('')
     try {
-      const params = new URLSearchParams({ category, q: query, t: Date.now().toString() })
+      const params = new URLSearchParams({
+        repository,
+        category: resetFilters ? '' : category,
+        q: resetFilters ? '' : query,
+        t: Date.now().toString()
+      })
       const loaded = await getJson<DocumentationPage>(
         `/api/modernization-outputs/documentation?${params}`
       )
@@ -3082,7 +3097,7 @@ function DocumentationView() {
   async function openDocument(item: DocumentationItem) {
     setSelected(item)
     setContent('')
-    const params = new URLSearchParams({ path: item.path })
+    const params = new URLSearchParams({ repository, path: item.path })
     try {
       const result = await getJson<{ content: string }>(
         `/api/modernization-outputs/documentation/content?${params}`
@@ -3093,7 +3108,13 @@ function DocumentationView() {
     }
   }
 
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    setCategory('')
+    setQuery('')
+    setSelected(null)
+    setContent('')
+    void load(true)
+  }, [repository])
 
   return (
     <section className="documentation-view">
@@ -3155,7 +3176,7 @@ function groupDocuments(items: DocumentationItem[]) {
   }, {})
 }
 
-function RagChat() {
+function RagChat({ repository }: { repository: string }) {
   const [query, setQuery] = useState('')
   const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([])
   const [citations, setCitations] = useState<RagCitation[]>([])
@@ -3185,7 +3206,7 @@ function RagChat() {
       const response = await fetch('/api/rag/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: prompt, limit: 5, offset: 0 })
+        body: JSON.stringify({ query: prompt, repository, limit: 5, offset: 0 })
       })
       if (!response.ok) throw new Error(`RAG request failed: ${response.status}`)
       const result = await response.json() as RagResponse
@@ -3219,6 +3240,7 @@ function RagChat() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query: lastRagQuery,
+          repository,
           limit: 5,
           offset: ragOffset
         })

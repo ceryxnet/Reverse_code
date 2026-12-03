@@ -27,10 +27,15 @@ public class RagService {
     }
 
     public RagResponse query(String query, int limit) throws IOException {
-        return query(query, limit, 0);
+        return query(query, "", limit, 0);
     }
 
     public RagResponse query(String query, int limit, int offset) throws IOException {
+        return query(query, "", limit, offset);
+    }
+
+    public RagResponse query(
+            String query, String repository, int limit, int offset) throws IOException {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("query must not be blank");
         }
@@ -41,8 +46,9 @@ public class RagService {
         PriorityQueue<ScoredFact> top = new PriorityQueue<>(Comparator.comparingDouble(
                 ScoredFact::score));
         int totalMatches = 0;
-        if (Files.isDirectory(inputDirectory)) {
-            try (var paths = Files.walk(inputDirectory)) {
+        Path repositoryDirectory = repositoryDirectory(repository);
+        if (Files.isDirectory(repositoryDirectory)) {
+            try (var paths = Files.walk(repositoryDirectory)) {
                 for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
                         .filter(file -> file.getFileName().toString().endsWith(".jsonl"))::iterator) {
                     try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -66,6 +72,7 @@ public class RagService {
                     List.of(), List.of(), 0, 0, boundedOffset,
                     boundedLimit);
         }
+
         int total = Math.min(totalMatches, 200);
         if (boundedOffset >= ranked.size()) {
             return new RagResponse("No additional evidence for \"" + query + "\".",
@@ -86,6 +93,16 @@ public class RagService {
         return new RagResponse("Evidence match for \"" + query + "\".",
                 citations, facts, totalScore, total, boundedOffset,
                 boundedLimit);
+    }
+
+    private Path repositoryDirectory(String repository) {
+        if (repository == null || repository.isBlank()) return inputDirectory;
+        Path name = Path.of(repository);
+        if (name.isAbsolute() || name.getNameCount() != 1
+                || ".".equals(repository) || "..".equals(repository)) {
+            return inputDirectory.resolve("__invalid_repository__");
+        }
+        return inputDirectory.resolve(repository + "_DISCOVER").normalize();
     }
 
     private static double score(

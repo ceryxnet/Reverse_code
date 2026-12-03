@@ -201,7 +201,58 @@ class SemanticTriageAndCacheTest {
 
         assertEquals(1, candidates.size());
         assertEquals("identity", candidates.getFirst().methodName());
-        assertEquals("MANUAL_SELECTION", candidates.getFirst().triageReason());
+        assertEquals("EJB_BUSINESS", candidates.getFirst().triageReason());
+    }
+
+    @Test
+    void explicitModuleAndPackageIncludeAllConcreteMethods() throws Exception {
+        Path root = tempDir.resolve("manual-scope-source");
+        Path packageDirectory = Files.createDirectories(
+                root.resolve("BNFC/RbsER/RbsERBusiness/src/it/elsag/rbs/er/business"));
+        Files.writeString(packageDirectory.resolve("ERFunctions.java"),
+                """
+                package it.elsag.rbs.er.business;
+                class ERFunctions {
+                    int calculate(int value) {
+                        return value;
+                    }
+                    int calculateWithLog(int value) {
+                        LOGGER.info("calculate");
+                        return value;
+                    }
+                    void trace() {
+                        if (LOGGER.isTraceEnabled()) {
+                            LOGGER.trace("trace");
+                        }
+                    }
+                    private static final Logger LOGGER = null;
+                }
+                """, StandardCharsets.UTF_8);
+        Files.writeString(packageDirectory.resolve("ERTawFunctions.java"),
+                """
+                package it.elsag.rbs.er.business;
+                class ERTawFunctions {
+                    String identify() {
+                        return "taw";
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+
+        var service = new SemanticTriageAndCache(
+                SemanticExtractionConfig.defaults("http://127.0.0.1"));
+        var candidates = service.candidates(root, new SemanticExtractionScope(
+                "BNFC", "BNFC/RbsER/RbsERBusiness",
+                "it.elsag.rbs.er.business", "", "", "", 0, 0, 500));
+
+        assertEquals(3, candidates.size());
+        assertTrue(candidates.stream()
+                .anyMatch(candidate -> candidate.declaringType()
+                        .endsWith("ERFunctions")));
+        assertTrue(candidates.stream()
+                .anyMatch(candidate -> candidate.declaringType()
+                        .endsWith("ERTawFunctions")));
+        assertTrue(candidates.stream().anyMatch(candidate ->
+                candidate.methodName().equals("calculateWithLog")));
     }
 
     @Test

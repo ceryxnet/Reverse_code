@@ -29,6 +29,7 @@ button, input { font: inherit; }
 .topbar { height: 88px; border-bottom: 1px solid #18364a; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; background: rgba(7, 17, 31, .65); }
 .topbar h1 { margin: 3px 0 0; font-size: 22px; }
 .topbar-info { display: flex; align-items: center; gap: 12px; }
+.global-repository-select { max-width: 220px; border: 1px solid #1d4659; background: #0d2232; color: #dceaf0; border-radius: 999px; padding: 8px 12px; }
 .app-version { color: #99b0bc; font-size: 12px; white-space: nowrap; }
 .eyebrow { margin: 0; color: #679aab; font-size: 10px; letter-spacing: .16em; font-weight: 800; }
 .status { border: 1px solid #1b4658; border-radius: 999px; padding: 8px 12px; color: #99b0bc; font-size: 12px; }
@@ -318,6 +319,7 @@ td { color: #bed0d8; }
 @media (max-width: 600px) {
   .topbar { height: auto; min-height: 88px; padding: 16px; flex-wrap: wrap; gap: 12px; }
   .topbar-info { flex-wrap: wrap; }
+  .global-repository-select { max-width: 100%; }
   .semantic-filter-grid { grid-template-columns: 1fr; }
   .flow-filters { grid-template-columns: 1fr; }
   .semantic-overview { flex-wrap: wrap; }

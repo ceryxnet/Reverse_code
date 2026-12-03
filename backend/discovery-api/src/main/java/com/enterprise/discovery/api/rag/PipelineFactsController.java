@@ -40,11 +40,13 @@ public class PipelineFactsController {
     @GetMapping("/facts")
     public List<Map<String, Object>> facts(
             @RequestParam(defaultValue = "") String kind,
+            @RequestParam(defaultValue = "") String repository,
             @RequestParam(defaultValue = "100") int limit) throws IOException {
-        if (!Files.isDirectory(inputDirectory)) return List.of();
+        Path repositoryDirectory = repositoryDirectory(repository);
+        if (!Files.isDirectory(repositoryDirectory)) return List.of();
         int boundedLimit = Math.max(1, Math.min(limit, 5_000));
         List<Map<String, Object>> result = new ArrayList<>();
-        try (var paths = Files.walk(inputDirectory)) {
+        try (var paths = Files.walk(repositoryDirectory)) {
             for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
                     .filter(file -> file.getFileName().toString().endsWith(".jsonl"))::iterator) {
                 if (result.size() >= boundedLimit) break;
@@ -63,12 +65,14 @@ public class PipelineFactsController {
     }
 
     @GetMapping("/stats")
-    public synchronized Map<String, Object> stats() throws IOException {
+    public synchronized Map<String, Object> stats(
+            @RequestParam(defaultValue = "") String repository) throws IOException {
         Map<String, Long> counts = new LinkedHashMap<>();
         Set<Path> seen = new HashSet<>();
         int files = 0;
-        if (Files.isDirectory(inputDirectory)) {
-            try (var paths = Files.walk(inputDirectory)) {
+        Path repositoryDirectory = repositoryDirectory(repository);
+        if (Files.isDirectory(repositoryDirectory)) {
+            try (var paths = Files.walk(repositoryDirectory)) {
                 for (Path path : (Iterable<Path>) paths.filter(Files::isRegularFile)
                         .filter(file -> file.getFileName().toString().endsWith(".jsonl"))::iterator) {
                     files++;
@@ -82,6 +86,20 @@ public class PipelineFactsController {
         result.put("jsonlFiles", files);
         result.put("facts", counts);
         return result;
+    }
+
+    public Map<String, Object> stats() throws IOException {
+        return stats("");
+    }
+
+    private Path repositoryDirectory(String repository) {
+        if (repository.isBlank()) return inputDirectory;
+        Path name = Path.of(repository);
+        if (name.isAbsolute() || name.getNameCount() != 1
+                || ".".equals(repository) || "..".equals(repository)) {
+            return inputDirectory.resolve("__invalid_repository__");
+        }
+        return inputDirectory.resolve(repository + "_DISCOVER").normalize();
     }
 
     private Map<String, Long> fileStats(Path path) throws IOException {

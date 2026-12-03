@@ -43,12 +43,14 @@ public class ModernizationOutputsController {
 
     @GetMapping("/ddd")
     public Map<String, Object> ddd(
+            @RequestParam(defaultValue = "") String repository,
             @RequestParam(defaultValue = "") String domain,
             @RequestParam(defaultValue = "") String kind,
             @RequestParam(defaultValue = "") String q,
             @RequestParam(defaultValue = "0") int offset,
             @RequestParam(defaultValue = "100") int limit) throws IOException {
-        Path path = outputRoot.resolve("modernization/ddd-modernization.jsonl");
+        Path path = repositoryRoot(repository)
+                .resolve("modernization/ddd-modernization.jsonl");
         List<Map<String, Object>> all = readJsonl(path);
         List<Map<String, Object>> matches = all.stream()
                 .filter(item -> contains(item.get("boundedContext"), domain))
@@ -90,9 +92,11 @@ public class ModernizationOutputsController {
 
     @GetMapping("/documentation")
     public Map<String, Object> documentation(
+            @RequestParam(defaultValue = "") String repository,
             @RequestParam(defaultValue = "") String category,
             @RequestParam(defaultValue = "") String q) throws IOException {
-        Path root = outputRoot.resolve("generated-documentation").normalize();
+        Path root = repositoryRoot(repository)
+                .resolve("generated-documentation").normalize();
         List<Map<String, Object>> documents = new ArrayList<>();
         if (Files.isDirectory(root)) {
             try (var paths = Files.walk(root)) {
@@ -125,8 +129,9 @@ public class ModernizationOutputsController {
 
     @GetMapping("/documentation/content")
     public Map<String, Object> documentationContent(
+            @RequestParam(defaultValue = "") String repository,
             @RequestParam String path) throws IOException {
-        Path root = outputRoot.resolve("generated-documentation")
+        Path root = repositoryRoot(repository).resolve("generated-documentation")
                 .toAbsolutePath().normalize();
         Path file = root.resolve(path).normalize();
         if (!file.startsWith(root) || path.startsWith("/")) {
@@ -148,6 +153,16 @@ public class ModernizationOutputsController {
                 "content", content,
                 "format", formatFor(path),
                 "category", categoryFor(path));
+    }
+
+    private Path repositoryRoot(String repository) {
+        if (repository.isBlank()) return outputRoot;
+        Path name = Path.of(repository);
+        if (name.isAbsolute() || name.getNameCount() != 1
+                || ".".equals(repository) || "..".equals(repository)) {
+            return outputRoot.resolve("__invalid_repository__");
+        }
+        return outputRoot.resolve(repository + "_DISCOVER").normalize();
     }
 
     private List<Map<String, Object>> readJsonl(Path path) throws IOException {

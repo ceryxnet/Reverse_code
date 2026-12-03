@@ -88,4 +88,20 @@ class RagServiceTest {
         assertEquals(3, second.matchedFacts().size());
         assertEquals(5, second.offset());
     }
+
+    @Test
+    void limitsSearchToSelectedRepository() throws Exception {
+        Path alpha = Files.createDirectories(tempDir.resolve("alpha_DISCOVER"));
+        Path beta = Files.createDirectories(tempDir.resolve("beta_DISCOVER"));
+        Files.writeString(alpha.resolve("facts.jsonl"),
+                "{\"kind\":\"DB2_QUERY\",\"sourceFile\":\"Alpha.java\",\"sqlText\":\"ALPHA_TABLE\"}\n");
+        Files.writeString(beta.resolve("facts.jsonl"),
+                "{\"kind\":\"DB2_QUERY\",\"sourceFile\":\"Beta.java\",\"sqlText\":\"BETA_TABLE\"}\n");
+        RagService service = new RagService(tempDir.toString());
+
+        RagResponse result = service.query("ALPHA_TABLE", "beta", 5, 0);
+
+        assertEquals(0, result.total());
+        assertTrue(result.matchedFacts().isEmpty());
+    }
 }

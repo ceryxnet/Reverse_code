@@ -524,6 +524,13 @@ ragione `EJB_BUSINESS`. Getter, setter, DTO e metodi di solo logging restano
 esclusi. Quando si seleziona un file esatto, **Mostra candidati** elenca i
 relativi metodi come selezione manuale.
 
+Quando si imposta un modulo o un package prefix, l'elenco dei candidati usa
+una selezione manuale completa del relativo ambito: tutte le classi Java e i
+loro metodi business vengono mostrati fino al limite impostato nel campo
+“Candidati per lotto”. I metodi che contengono anche logica applicativa non
+vengono più esclusi se presentano una chiamata di logging; sono esclusi solo
+i metodi realmente costituiti esclusivamente da logging.
+
 È inoltre possibile caricare i candidati del filtro ed eseguire un singolo
 metodo con il relativo pulsante.
 
@@ -967,6 +974,13 @@ Durante la navigazione fra le pagine, i campi e i filtri delle pagine già
 visitate mantengono il loro stato fino alla ricarica o alla chiusura della
 scheda. La versione dell'applicazione mostrata nella Executive Dashboard
 proviene dal campo `version` di `legacy-platform-web/package.json`.
+
+Il repository attivo viene selezionato una sola volta dalla barra superiore o
+dal Pipeline Runner. La selezione viene propagata a dashboard, Source Explorer,
+E2E Flow, Business Rules, DB2, EJB, Semantic Output, DDD, documentazione e RAG.
+Il frontend rileva periodicamente i nuovi repository montati; cambiando
+repository vengono cancellati i filtri e i risultati dipendenti dal repository
+precedente.
 
 1. aprire `http://localhost:5173`;
 2. selezionare **Pipeline Runner**;
