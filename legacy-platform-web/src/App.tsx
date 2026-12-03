@@ -1403,6 +1403,10 @@ type SemanticDomain = {
   candidates: number
   triageReasons: Record<string, number>
   packages: string[]
+  javaSources: Array<{
+    sourceFile: string
+    classes: string[]
+  }>
 }
 
 type SemanticCandidate = {
@@ -1937,6 +1941,26 @@ function PipelineRunner() {
   const availableReasons = Array.from(new Set(
     availableModules.flatMap((item) => Object.keys(item.triageReasons))
   )).sort()
+  const ejbModules = availableModules.filter((item) =>
+    (item.javaSources?.length ?? 0) > 0
+  )
+  const availableJavaSources = ejbModules
+    .flatMap((item) => (item.javaSources ?? []).map((source) => ({
+      ...source,
+      domain: item.domain,
+      module: item.module
+    })))
+    .sort((left, right) => left.sourceFile.localeCompare(right.sourceFile))
+  const selectedJavaSource = availableJavaSources.find(
+    (source) => source.sourceFile === aiSource
+  )
+  const moduleSelectValue = selectedJavaSource
+    ? [
+      selectedJavaSource.domain,
+      selectedJavaSource.module,
+      selectedJavaSource.sourceFile
+    ].map(encodeURIComponent).join('::')
+    : aiModule
 
   async function loadAiCatalog() {
     setAiCatalogLoading(true)
@@ -2215,6 +2239,8 @@ function PipelineRunner() {
                   onChange={(event) => {
                     setAiDomain(event.target.value)
                     setAiModule('')
+                    setAiSource('')
+                    setAiMethod('')
                   }}
                   disabled={running !== null || aiCatalog.length === 0}
                 >
@@ -2231,15 +2257,41 @@ function PipelineRunner() {
                   description="Sottoinsieme applicativo ricavato dai primi livelli del percorso del file sorgente."
                 />
                 <select
-                  value={aiModule}
-                  onChange={(event) => setAiModule(event.target.value)}
+                  value={moduleSelectValue}
+                  onChange={(event) => {
+                    const selection = event.target.value.split('::')
+                    if (selection.length === 3) {
+                      setAiDomain(decodeURIComponent(selection[0]))
+                      setAiModule(decodeURIComponent(selection[1]))
+                      setAiSource(decodeURIComponent(selection[2]))
+                    } else {
+                      setAiModule(event.target.value)
+                      setAiSource('')
+                    }
+                    setAiMethod('')
+                  }}
                   disabled={running !== null || aiCatalog.length === 0}
                 >
                   <option value="">Tutti i moduli</option>
                   {availableModules.map((item) => (
-                    <option key={item.module} value={item.module}>
-                      {item.module} ({item.candidates})
+                    <option key={`module-${item.domain}-${item.module}`} value={item.module}>
+                      {item.module} ({item.candidates} candidati)
                     </option>
+                  ))}
+                  {ejbModules.map((item) => (
+                    <optgroup
+                      key={`ejb-module-${item.domain}-${item.module}`}
+                      label={`${item.domain} / ${item.module} — classi package EJB`}
+                    >
+                      {(item.javaSources ?? []).map((source) => (
+                          <option
+                            key={`ejb-${item.domain}-${item.module}-${source.sourceFile}`}
+                            value={`${encodeURIComponent(item.domain)}::${encodeURIComponent(item.module)}::${encodeURIComponent(source.sourceFile)}`}
+                          >
+                            {source.classes.join(', ')}
+                          </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </label>
@@ -2277,11 +2329,33 @@ function PipelineRunner() {
                   description="Percorso relativo completo di un singolo file Java da analizzare."
                 />
                 <input
+                  list="ai-java-source-files"
                   value={aiSource}
-                  onChange={(event) => setAiSource(event.target.value)}
+                  onChange={(event) => {
+                    const nextSource = event.target.value
+                    setAiSource(nextSource)
+                    const selectedSource = availableJavaSources.find(
+                      (source) => source.sourceFile === nextSource
+                    )
+                    if (selectedSource) {
+                      setAiDomain(selectedSource.domain)
+                      setAiModule(selectedSource.module)
+                      setAiMethod('')
+                    }
+                  }}
                   placeholder="DRFT/.../DraftIssueAction.java"
                   disabled={running !== null}
                 />
+                <datalist id="ai-java-source-files">
+                  {availableJavaSources.map((source) => (
+                    <option
+                      key={source.sourceFile}
+                      value={source.sourceFile}
+                    >
+                      {source.classes.join(', ')}
+                    </option>
+                  ))}
+                </datalist>
               </label>
               <label>
                 <TooltipLabel

@@ -160,6 +160,51 @@ class SemanticTriageAndCacheTest {
     }
 
     @Test
+    void domainCatalogIncludesJavaClassesWithoutSemanticCandidates() throws Exception {
+        Path root = tempDir.resolve("all-java-source");
+        Path module = Files.createDirectories(root.resolve("ACC/ejb/src"));
+        Files.writeString(module.resolve("EjbFacade.java"),
+                """
+                package com.example.ejb;
+                class EjbFacade {
+                    String identity() {
+                        return "facade";
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+
+        var domains = new SemanticTriageAndCache(
+                SemanticExtractionConfig.defaults("http://127.0.0.1"))
+                .domains(root);
+
+        assertEquals(1, domains.size());
+        assertEquals(1, domains.getFirst().candidates());
+        assertEquals(1, domains.getFirst().javaSources().size());
+        assertEquals("ACC/ejb/src/EjbFacade.java",
+                domains.getFirst().javaSources().getFirst().sourceFile());
+        assertEquals(List.of("com.example.ejb.EjbFacade"),
+                domains.getFirst().javaSources().getFirst().classes());
+
+        var service = new SemanticTriageAndCache(
+                SemanticExtractionConfig.defaults("http://127.0.0.1"));
+        var initialTriageCandidates = service.candidates(
+                root, new SemanticExtractionScope(
+                        "ACC", "ACC/ejb/src", "", "", "", "", 0, 0, 50));
+        assertEquals(1, initialTriageCandidates.size());
+        assertEquals("identity", initialTriageCandidates.getFirst().methodName());
+        assertEquals("EJB_BUSINESS",
+                initialTriageCandidates.getFirst().triageReason());
+
+        var candidates = service.candidates(root, new SemanticExtractionScope(
+                        "ACC", "ACC/ejb/src", "", "",
+                        "ACC/ejb/src/EjbFacade.java", "", 0, 0, 50));
+
+        assertEquals(1, candidates.size());
+        assertEquals("identity", candidates.getFirst().methodName());
+        assertEquals("MANUAL_SELECTION", candidates.getFirst().triageReason());
+    }
+
+    @Test
     void serializesUnstructuredModelResponseAsValidJson() throws Exception {
         var method = SemanticTriageAndCache.class.getDeclaredMethod(
                 "toFindingJson", SemanticFindingArtifact.class);

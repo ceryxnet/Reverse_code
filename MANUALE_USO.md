@@ -513,6 +513,17 @@ per:
 - metodo esatto;
 - offset e dimensione lotto.
 
+Il selettore **Modulo** mostra, per ogni dominio e modulo di appartenenza,
+tutte le classi Java del package `ejb`, comprese quelle senza metodi
+attualmente candidati al triage semantico. La selezione di una classe
+valorizza automaticamente il relativo **File sorgente esatto**; lo stesso
+campo offre i file EJB del dominio selezionato come autocompletamento
+ricercabile. Le classi del package `ejb` sono incluse nel triage iniziale
+anche quando i metodi hanno complessità bassa o non hanno annotazioni, con
+ragione `EJB_BUSINESS`. Getter, setter, DTO e metodi di solo logging restano
+esclusi. Quando si seleziona un file esatto, **Mostra candidati** elenca i
+relativi metodi come selezione manuale.
+
 È inoltre possibile caricare i candidati del filtro ed eseguire un singolo
 metodo con il relativo pulsante.
 
