@@ -6,6 +6,9 @@ param(
     [string]$AnalysisOutput = (Join-Path $PSScriptRoot "analysis-output"),
     [string]$PostgresAdminPassword = "postgres",
     [string]$PostgresAppPassword = "change-me",
+    [string]$Neo4jPassword = $PostgresAppPassword,
+    [ValidateRange(1, 65535)]
+    [int]$PostgresPort = 5433,
     [string]$Neo4jVersion = "5.26.12"
 )
 
@@ -26,10 +29,61 @@ function Assert-Command {
     if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
         Write-Host "Installazione di $Package..."
         winget install --id $Package --exact --accept-source-agreements --accept-package-agreements --silent
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installazione di $Package non riuscita (codice $LASTEXITCODE)."
+        }
         Add-MachinePath
     }
     if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
         throw "Il comando $Name non è disponibile dopo l'installazione. Aprire un nuovo terminale e riprovare."
+    }
+}
+
+function Assert-SupportedNodeVersion {
+    $minimumVersion = [version]"22.12.0"
+    $nodeVersionOutput = & node --version
+    if ($LASTEXITCODE -ne 0 -or $nodeVersionOutput -notmatch "^v?(\d+\.\d+\.\d+)") {
+        throw "Impossibile determinare la versione di Node.js."
+    }
+
+    if ([version]$Matches[1] -lt $minimumVersion) {
+        Write-Host "Aggiornamento di Node.js alla versione LTS supportata..."
+        & winget install --id "OpenJS.NodeJS.LTS" --exact --accept-source-agreements --accept-package-agreements --silent --force
+        if ($LASTEXITCODE -ne 0) {
+            throw "Aggiornamento di Node.js non riuscito. Installare Node.js 22.12 o successivo e riprovare."
+        }
+        Add-MachinePath
+
+        $nodeVersionOutput = & node --version
+        if ($LASTEXITCODE -ne 0 -or $nodeVersionOutput -notmatch "^v?(\d+\.\d+\.\d+)" -or [version]$Matches[1] -lt $minimumVersion) {
+            throw "È richiesto Node.js 22.12 o successivo. Versione rilevata: $nodeVersionOutput"
+        }
+    }
+}
+
+function Get-NewestFile {
+    param([System.IO.FileInfo[]]$Files)
+    $Files |
+        Sort-Object -Property LastWriteTimeUtc -Descending |
+        Select-Object -First 1
+}
+
+function Get-SourceFiles {
+    param(
+        [string]$Root,
+        [string[]]$ExcludedDirectories
+    )
+
+    $pendingDirectories = [System.Collections.Generic.Stack[string]]::new()
+    $pendingDirectories.Push($Root)
+    while ($pendingDirectories.Count -gt 0) {
+        $directory = $pendingDirectories.Pop()
+        Get-ChildItem $directory -File
+        foreach ($childDirectory in Get-ChildItem $directory -Directory) {
+            if ($childDirectory.Name -notin $ExcludedDirectories) {
+                $pendingDirectories.Push($childDirectory.FullName)
+            }
+        }
     }
 }
 
@@ -39,50 +93,31 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 
 Assert-Command "java" "EclipseAdoptium.Temurin.25.JDK"
 Assert-Command "node" "OpenJS.NodeJS.LTS"
-Assert-Command "psql" "PostgreSQL.PostgreSQL.16"
+Assert-SupportedNodeVersion
+
+Assert-Command "docker" "Docker.DockerDesktop"
+& docker info --format "{{.ServerVersion}}" *> $null
+if ($LASTEXITCODE -ne 0) {
+    throw "Docker Desktop non risulta avviato. Avviare Docker Desktop e rilanciare lo script."
+}
 
 $mavenVersion = "3.9.11"
 $mavenHome = Join-Path $PSScriptRoot ".runtime\apache-maven-$mavenVersion"
-if (-not (Get-Command mvn -ErrorAction SilentlyContinue)) {
-    $mavenZip = Join-Path $PSScriptRoot ".runtime\apache-maven-$mavenVersion-bin.zip"
-    New-Item -ItemType Directory -Force -Path (Split-Path $mavenHome) | Out-Null
+$mavenZip = Join-Path $PSScriptRoot ".runtime\apache-maven-$mavenVersion-bin.zip"
+New-Item -ItemType Directory -Force -Path (Split-Path $mavenHome) | Out-Null
+if (-not (Test-Path (Join-Path $mavenHome "bin\mvn.cmd"))) {
     if (-not (Test-Path $mavenZip)) {
         Invoke-WebRequest `
             "https://archive.apache.org/dist/maven/maven-3/$mavenVersion/binaries/apache-maven-$mavenVersion-bin.zip" `
             -OutFile $mavenZip
     }
-    if (-not (Test-Path $mavenHome)) {
-        Expand-Archive $mavenZip -DestinationPath (Join-Path $PSScriptRoot ".runtime")
-    }
-    $env:Path = "$(Join-Path $mavenHome "bin");$env:Path"
+    Expand-Archive $mavenZip -DestinationPath (Join-Path $PSScriptRoot ".runtime") -Force
 }
-
-$postgresBin = Join-Path ${env:ProgramFiles} "PostgreSQL\16\bin"
-if (-not (Get-Command psql -ErrorAction SilentlyContinue) -and (Test-Path $postgresBin)) {
-    $env:Path = "$postgresBin;$env:Path"
-}
+$mavenCommand = Join-Path $mavenHome "bin\mvn.cmd"
 
 $sourcePath = (Resolve-Path $SourceRepository).Path
 New-Item -ItemType Directory -Force -Path $AnalysisOutput | Out-Null
 $outputPath = (Resolve-Path $AnalysisOutput).Path
-
-$postgresService = Get-Service | Where-Object {
-    $_.Name -like "postgresql*" -and $_.Status -ne "Running"
-} | Select-Object -First 1
-if ($postgresService) {
-    Start-Service $postgresService.Name
-}
-
-$env:PGPASSWORD = $PostgresAdminPassword
-$roleExists = & psql -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='legacy'" 2>$null
-if (-not $roleExists -or $roleExists.ToString().Trim() -ne "1") {
-    $escapedPassword = $PostgresAppPassword.Replace("'", "''")
-    & psql -U postgres -h localhost -v ON_ERROR_STOP=1 -c "CREATE ROLE legacy LOGIN PASSWORD '$escapedPassword';"
-}
-$databaseExists = & psql -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='legacy_discovery'" 2>$null
-if (-not $databaseExists -or $databaseExists.ToString().Trim() -ne "1") {
-    & psql -U postgres -h localhost -v ON_ERROR_STOP=1 -c "CREATE DATABASE legacy_discovery OWNER legacy;"
-}
 
 $runtime = Join-Path $PSScriptRoot ".runtime"
 $neo4jHome = Join-Path $runtime "neo4j-community-$Neo4jVersion"
@@ -93,48 +128,209 @@ if (-not (Test-Path $neo4jHome)) {
         Invoke-WebRequest "https://dist.neo4j.org/neo4j-community-$Neo4jVersion-windows.zip" -OutFile $neo4jZip
     }
     Expand-Archive $neo4jZip -DestinationPath $runtime
-    & (Join-Path $neo4jHome "bin\neo4j-admin.bat") dbms set-initial-password $PostgresAppPassword
+    & (Join-Path $neo4jHome "bin\neo4j-admin.bat") dbms set-initial-password $Neo4jPassword
+    if ($LASTEXITCODE -ne 0) {
+        throw "Impostazione della password iniziale Neo4j fallita. Controllare Java e i log dell'installer Neo4j."
+    }
 }
 
-$env:POSTGRES_JDBC_URL = "jdbc:postgresql://localhost:5432/legacy_discovery"
+$env:POSTGRES_JDBC_URL = "jdbc:postgresql://localhost:$PostgresPort/legacy_discovery"
 $env:POSTGRES_USER = "legacy"
 $env:POSTGRES_PASSWORD = $PostgresAppPassword
 $env:NEO4J_URI = "bolt://localhost:7687"
 $env:NEO4J_USERNAME = "neo4j"
-$env:NEO4J_PASSWORD = $PostgresAppPassword
+$env:NEO4J_PASSWORD = $Neo4jPassword
 $env:RAG_INPUT_DIRECTORY = $outputPath
 $env:DISCOVERY_API_PORT = "8081"
+$env:SOURCE_REPOSITORY = $sourcePath
+$env:REVERSE_CODE_POSTGRES_ADMIN_PASSWORD = $PostgresAdminPassword
+$env:REVERSE_CODE_POSTGRES_PORT = $PostgresPort.ToString()
+$windowsComposeFile = Join-Path $PSScriptRoot "docker-compose.windows.yml"
 
-Write-Host "Compilazione backend e frontend..."
-& mvn -f (Join-Path $PSScriptRoot "backend\pom.xml") clean package -DskipTests
-Push-Location (Join-Path $PSScriptRoot "legacy-platform-web")
-npm ci
-npm run build
-Pop-Location
+Write-Host "Avvio PostgreSQL con pgvector in Docker..."
+& docker compose -f $windowsComposeFile up -d postgres
+if ($LASTEXITCODE -ne 0) {
+    throw "Avvio del container PostgreSQL/pgvector fallito."
+}
 
-Start-Process -FilePath (Join-Path $neo4jHome "bin\neo4j.bat") -ArgumentList "console" -WorkingDirectory $PSScriptRoot
-$backendJar = Get-ChildItem (Join-Path $PSScriptRoot "backend\discovery-api\target\discovery-api-*.jar") |
+$postgresReady = $false
+for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    & docker exec reverse-code-postgres pg_isready -U postgres -d postgres *> $null
+    if ($LASTEXITCODE -eq 0) {
+        $postgresReady = $true
+        break
+    }
+    Start-Sleep -Seconds 2
+}
+if (-not $postgresReady) {
+    $postgresLogs = & docker logs --tail 40 reverse-code-postgres 2>&1
+    throw "PostgreSQL/pgvector non è diventato disponibile. Log:`n$postgresLogs"
+}
+
+$escapedAdminPassword = $PostgresAdminPassword.Replace("'", "''")
+$escapedAppPassword = $PostgresAppPassword.Replace("'", "''")
+$roleExists = & docker exec reverse-code-postgres psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='legacy'"
+if ($LASTEXITCODE -ne 0) {
+    throw "Impossibile verificare il ruolo legacy nel container PostgreSQL."
+}
+$roleExistsText = if ($null -eq $roleExists) { "" } else { $roleExists.ToString().Trim() }
+if ($roleExistsText -eq "1") {
+    $roleSql = "ALTER ROLE legacy WITH LOGIN PASSWORD '$escapedAppPassword';"
+}
+else {
+    $roleSql = "CREATE ROLE legacy LOGIN PASSWORD '$escapedAppPassword';"
+}
+& docker exec reverse-code-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE postgres WITH PASSWORD '$escapedAdminPassword'; $roleSql"
+if ($LASTEXITCODE -ne 0) {
+    throw "Configurazione dei ruoli PostgreSQL fallita."
+}
+
+$databaseExists = & docker exec reverse-code-postgres psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='legacy_discovery'"
+if ($LASTEXITCODE -ne 0) {
+    throw "Impossibile verificare il database legacy_discovery."
+}
+$databaseExistsText = if ($null -eq $databaseExists) { "" } else { $databaseExists.ToString().Trim() }
+if ($databaseExistsText -ne "1") {
+    & docker exec reverse-code-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE legacy_discovery OWNER legacy;"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Creazione del database legacy_discovery fallita."
+    }
+}
+else {
+    & docker exec reverse-code-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE legacy_discovery OWNER TO legacy;"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Impostazione del proprietario del database legacy_discovery fallita."
+    }
+}
+& docker exec reverse-code-postgres psql -U postgres -d legacy_discovery -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;"
+if ($LASTEXITCODE -ne 0) {
+    throw "Installazione dell'estensione pgvector nel database legacy_discovery fallita."
+}
+
+$backendRoot = Join-Path $PSScriptRoot "backend"
+$backendJarPath = Join-Path $backendRoot "discovery-api\target\discovery-api-*.jar"
+$backendJar = Get-ChildItem $backendJarPath -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike "*original*" } |
     Select-Object -First 1
-Start-Process -FilePath "java" -ArgumentList @("-Xmx10g", "-jar", $backendJar.FullName) -WorkingDirectory $PSScriptRoot
-Start-Process -FilePath "npm.cmd" -ArgumentList "run", "dev" -WorkingDirectory (Join-Path $PSScriptRoot "legacy-platform-web")
+$backendSources = Get-SourceFiles $backendRoot @("target", ".git")
+$newestBackendSource = Get-NewestFile $backendSources
+if (-not $backendJar -or
+    ($newestBackendSource -and $newestBackendSource.LastWriteTimeUtc -gt $backendJar.LastWriteTimeUtc)) {
+    Write-Host "Compilazione backend..."
+    & $mavenCommand -f (Join-Path $backendRoot "pom.xml") clean package -DskipTests
+    if ($LASTEXITCODE -ne 0) {
+        throw "Compilazione backend fallita (codice $LASTEXITCODE)."
+    }
+}
+else {
+    Write-Host "Backend invariato: riutilizzo $($backendJar.Name)."
+}
 
-Write-Host "Attesa disponibilità dell'API..."
-for ($attempt = 0; $attempt -lt 60; $attempt++) {
+$frontendRoot = Join-Path $PSScriptRoot "legacy-platform-web"
+$frontendPackage = Join-Path $frontendRoot "package.json"
+$frontendLock = Join-Path $frontendRoot "package-lock.json"
+$nodeModules = Join-Path $frontendRoot "node_modules"
+$installedLock = Join-Path $nodeModules ".package-lock.json"
+$dependencyFiles = @($frontendPackage, $frontendLock) |
+    Where-Object { Test-Path $_ } |
+    ForEach-Object { Get-Item $_ }
+$newestDependencyFile = Get-NewestFile $dependencyFiles
+$installedLockFile = Get-Item $installedLock -ErrorAction SilentlyContinue
+if (-not (Test-Path $nodeModules) -or
+    -not $installedLockFile -or
+    ($newestDependencyFile -and $installedLockFile.LastWriteTimeUtc -lt $newestDependencyFile.LastWriteTimeUtc)) {
+    Write-Host "Installazione dipendenze frontend..."
+    Push-Location $frontendRoot
     try {
-        $status = Invoke-RestMethod "http://localhost:8081/api/system/status"
-        if ($status.status -eq "READY") {
-            Write-Host "Reverse Code avviato:"
-            Write-Host "  Frontend: http://localhost:5173"
-            Write-Host "  Backend:  http://localhost:8081"
-            Write-Host "  Neo4j:    http://localhost:7474"
-            Write-Host "  Sorgenti locali: $sourcePath"
-            Write-Host "  Output locale:   $outputPath"
-            exit 0
+        & npm ci
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installazione delle dipendenze frontend fallita (codice $LASTEXITCODE)."
         }
-    } catch {
-        Start-Sleep -Seconds 3
+    }
+    finally {
+        Pop-Location
     }
 }
 
-throw "L'API non è diventata disponibile entro 3 minuti."
+$frontendOutput = Join-Path $frontendRoot "dist\index.html"
+$frontendSources = Get-SourceFiles $frontendRoot @("node_modules", "dist", ".git") |
+    Where-Object {
+        $_.Name -notlike "*.tsbuildinfo"
+    }
+$newestFrontendSource = Get-NewestFile $frontendSources
+$frontendOutputFile = Get-Item $frontendOutput -ErrorAction SilentlyContinue
+if (-not $frontendOutputFile -or
+    ($newestFrontendSource -and $newestFrontendSource.LastWriteTimeUtc -gt $frontendOutputFile.LastWriteTimeUtc)) {
+    Write-Host "Compilazione frontend..."
+    Push-Location $frontendRoot
+    try {
+        & npm run build
+        if ($LASTEXITCODE -ne 0) {
+            throw "Compilazione frontend fallita (codice $LASTEXITCODE)."
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
+else {
+    Write-Host "Frontend invariato: riutilizzo build esistente."
+}
+
+$backendJar = Get-ChildItem $backendJarPath -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -notlike "*original*" } |
+    Select-Object -First 1
+if (-not $backendJar) {
+    throw "Il JAR del backend non è stato creato: $backendJarPath"
+}
+
+Start-Process -FilePath (Join-Path $neo4jHome "bin\neo4j.bat") -ArgumentList "console" -WorkingDirectory $PSScriptRoot
+$logsPath = Join-Path $runtime "logs"
+New-Item -ItemType Directory -Force -Path $logsPath | Out-Null
+$backendStdoutLog = Join-Path $logsPath "backend.stdout.log"
+$backendStderrLog = Join-Path $logsPath "backend.stderr.log"
+$backendProcess = Start-Process -FilePath "java" `
+    -ArgumentList @("-Xmx10g", "-jar", $backendJar.FullName) `
+    -WorkingDirectory $PSScriptRoot `
+    -RedirectStandardOutput $backendStdoutLog `
+    -RedirectStandardError $backendStderrLog `
+    -PassThru
+
+Write-Host "Attesa disponibilità dell'API..."
+$apiReady = $false
+for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    if ($backendProcess.HasExited) {
+        $backendLogs = @(
+            Get-Content $backendStdoutLog -Tail 40 -ErrorAction SilentlyContinue
+            Get-Content $backendStderrLog -Tail 40 -ErrorAction SilentlyContinue
+        ) -join [Environment]::NewLine
+        throw "Il backend Java si è arrestato con codice $($backendProcess.ExitCode). Log: $backendStdoutLog e $backendStderrLog`n$backendLogs"
+    }
+
+    try {
+        $status = Invoke-RestMethod "http://localhost:8081/api/system/status"
+        if ($status.status -eq "READY") {
+            $apiReady = $true
+            break
+        }
+    } catch {
+    }
+    Start-Sleep -Seconds 3
+}
+
+if (-not $apiReady) {
+    $backendLogs = @(
+        Get-Content $backendStdoutLog -Tail 40 -ErrorAction SilentlyContinue
+        Get-Content $backendStderrLog -Tail 40 -ErrorAction SilentlyContinue
+    ) -join [Environment]::NewLine
+    throw "L'API non è diventata disponibile entro 3 minuti. Log backend: $backendStdoutLog e $backendStderrLog`n$backendLogs"
+}
+
+Start-Process -FilePath "npm.cmd" -ArgumentList "run", "dev" -WorkingDirectory (Join-Path $PSScriptRoot "legacy-platform-web")
+
+Write-Host "Reverse Code avviato:"
+Write-Host "  Frontend: http://localhost:5173"
+Write-Host "  Backend:  http://localhost:8081"
+Write-Host "  Neo4j:    http://localhost:7474"
+Write-Host "  Sorgenti locali: $sourcePath"
+Write-Host "  Output locale:   $outputPath"

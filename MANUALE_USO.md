@@ -16,7 +16,7 @@ La piattaforma è composta da:
 |---|---|---:|
 | Frontend web | React, Vite, Nginx | `5173` |
 | API e pipeline | Java 25, Spring Boot 3 | `8081` |
-| PostgreSQL/pgvector | PostgreSQL locale | `5432` |
+| PostgreSQL/pgvector | PostgreSQL locale (Linux) / Docker (Windows) | `5432` (Linux) / `5433` (Windows) |
 | Neo4j | Neo4j 5 Community | `7474`/`7687` |
 | Nodo AI opzionale | Ollama/llama.cpp compatibile | `11434` |
 
@@ -950,9 +950,11 @@ può richiedere più tempo per artefatti di grandi dimensioni.
 
 ### Windows
 
-Lo script PowerShell configura l'applicazione **localmente**, senza Docker.
-Verifica o installa Java 25, Maven, Node.js e PostgreSQL; scarica inoltre
-Neo4j Community nel percorso `.runtime/`.
+Lo script PowerShell avvia PostgreSQL 16 con pgvector in Docker, lasciando
+backend, frontend e Neo4j come processi locali. Verifica o installa Java 25,
+Maven e Node.js; scarica Neo4j Community nel percorso `.runtime/`. Docker
+Desktop deve essere installato e avviato. PostgreSQL usa la porta host `5433`
+per non interferire con un'eventuale installazione locale sulla porta `5432`.
 
 Eseguire PowerShell dalla radice del progetto:
 
@@ -960,19 +962,35 @@ Eseguire PowerShell dalla radice del progetto:
 .\start-reverse-code.ps1 `
   -SourceRepository "C:\legacy\repository" `
   -PostgresAdminPassword "password-amministratore-postgres" `
-  -PostgresAppPassword "password-applicazione"
+  -PostgresAppPassword "password-applicazione" `
+  -Neo4jPassword "password-neo4j"
 ```
 
 Il launcher:
 
-1. crea l'utente `legacy` e il database `legacy_discovery`;
+1. avvia PostgreSQL/pgvector in un container con volume persistente e crea
+   l'utente `legacy` e il database `legacy_discovery`;
 2. imposta la password iniziale di Neo4j;
-3. compila il backend e il frontend;
+3. compila backend e frontend solo se gli artefatti mancano o i sorgenti sono
+   più recenti; reinstalla le dipendenze npm solo se mancano o i manifest sono
+   cambiati;
 4. avvia Neo4j, Spring Boot e Vite come processi locali;
 5. attende la disponibilità dell'API.
 
 Sono necessari `winget`, App Installer e i permessi richiesti dagli installer
-dei pacchetti.
+dei pacchetti. Per cambiare la porta PostgreSQL:
+
+```powershell
+.\start-reverse-code.ps1 -SourceRepository "C:\legacy\repository" -PostgresPort 5433
+```
+
+Il volume Docker `reverse_code_reverse-code-postgres-data` conserva il database
+tra gli avvii. Non rimuoverlo se si vogliono mantenere i dati.
+
+Neo4j conserva la password nel proprio database e `set-initial-password` viene
+usato solo alla prima inizializzazione. Se il volume Neo4j esiste già, passare
+con `-Neo4jPassword` la password già configurata; cambiarla nell'avvio dello
+script non modifica automaticamente le credenziali persistenti.
 
 ### Avviare le pipeline dal browser
 

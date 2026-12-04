@@ -27,9 +27,11 @@ cp .env.example .env
 ./start-reverse-code.sh /percorso/assoluto/repository-legacy
 ```
 
-The launcher installs/configures PostgreSQL and pgvector locally. Docker runs
-only the backend, frontend and Neo4j. To start the containers after the local
-database is already configured:
+The Linux launcher installs/configures PostgreSQL and pgvector locally. On
+Windows, the PowerShell launcher runs PostgreSQL with pgvector in Docker and
+starts the backend, frontend and Neo4j locally. The Windows PostgreSQL port is
+`5433` by default, so an existing local PostgreSQL on `5432` is left untouched.
+To start the Linux containers after the local database is already configured:
 
 ```bash
 docker compose up -d neo4j
