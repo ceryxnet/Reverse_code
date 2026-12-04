@@ -274,6 +274,25 @@ class SemanticTriageAndCacheTest {
         assertTrue(parsed.path("response").asText().contains("\\ slash"));
     }
 
+    @Test
+    void promptRequiresReadableEvidenceChapters() throws Exception {
+        var method = SemanticTriageAndCache.class.getDeclaredMethod(
+                "buildPrompt", SemanticCandidateArtifact.class);
+        method.setAccessible(true);
+        var candidate = new SemanticCandidateArtifact(
+                "Business.java", "Business", "calculate", "int calculate(int value)",
+                10, 2, List.of(), "return value;", "COMPLEXITY");
+
+        String prompt = (String) method.invoke(
+                new SemanticTriageAndCache(
+                        SemanticExtractionConfig.defaults("http://127.0.0.1")),
+                candidate);
+
+        assertTrue(prompt.contains("## Regole di business"));
+        assertTrue(prompt.contains("## Evidenze nel sorgente"));
+        assertTrue(prompt.contains("not JSON"));
+    }
+
     private static void respond(
             com.sun.net.httpserver.HttpExchange exchange, int status, String body)
             throws java.io.IOException {

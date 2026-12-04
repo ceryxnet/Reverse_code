@@ -483,9 +483,20 @@ public final class SemanticTriageAndCache {
     }
 
     private String buildPrompt(SemanticCandidateArtifact candidate) {
-        return "Extract evidence-grounded business rules, formulas, validations, "
-                + "authorization constraints and outcomes. "
-                + "Do not invent technology concepts. "
+        return "Analyze the method and return a concise evidence-grounded business "
+                + "interpretation using exactly these Markdown chapters:\n"
+                + "## Scopo\n"
+                + "## Regole di business\n"
+                + "## Validazioni\n"
+                + "## Autorizzazioni\n"
+                + "## Calcoli e formule\n"
+                + "## Esito\n"
+                + "## Evidenze nel sorgente\n"
+                + "## Limiti e punti non verificati\n"
+                + "Use bullet lists under every chapter; use plain text or '-' bullets, "
+                + "not JSON. State 'Nessuna evidenza' when a chapter is not supported. "
+                + "Do not invent rules, technology concepts, dependencies or outcomes. "
+                + "Reference only the supplied source and preserve Java/DB2 traceability. "
                 + "SOURCE_FILE=" + candidate.sourceFile()
                 + " DECLARING_TYPE=" + candidate.declaringType()
                 + " METHOD=" + candidate.signature()
@@ -508,7 +519,7 @@ public final class SemanticTriageAndCache {
                                     "model", config.modelName(),
                                     "messages", List.of(
                                             Map.of("role", "system",
-                                                    "content", "Extract evidence-grounded business rules, validations, formulas and outcomes."),
+                                                    "content", "You are a legacy business analyst. Follow the requested Markdown chapter structure exactly, return only that analysis, and never invent evidence."),
                                             Map.of("role", "user", "content", prompt)),
                                     "temperature", 0,
                                     "stream", false)),

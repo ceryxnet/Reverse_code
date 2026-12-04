@@ -476,6 +476,12 @@ llama.cpp deve ascoltare su `0.0.0.0`. Un URL non assoluto restituisce HTTP
 400; un endpoint non raggiungibile o non valido restituisce HTTP 502 con il
 dettaglio dell'errore. La verifica è limitata a dieci secondi.
 
+Il prompt richiede al modello una risposta divisa in capitoli Markdown
+(`Scopo`, `Regole di business`, `Validazioni`, `Autorizzazioni`, `Calcoli e
+formule`, `Esito`, `Evidenze nel sorgente`, `Limiti e punti non verificati`).
+La pagina **Semantic AI Output** normalizza anche JSON, Markdown e testo libero
+storico in sezioni leggibili con elenchi puntati.
+
 ### Che cosa fa esattamente l'estrazione semantica
 
 La pipeline analizza soltanto metodi Java selezionati da un triage statico:
@@ -981,6 +987,13 @@ E2E Flow, Business Rules, DB2, EJB, Semantic Output, DDD, documentazione e RAG.
 Il frontend rileva periodicamente i nuovi repository montati; cambiando
 repository vengono cancellati i filtri e i risultati dipendenti dal repository
 precedente.
+
+La lingua dell'interfaccia può essere cambiata in ogni pagina dalla barra
+superiore (`Italiano` / `English`). La preferenza viene conservata nella
+sessione browser e si applica anche alle pagine già aperte. I cataloghi sono
+separati in `legacy-platform-web/src/i18n/messages_it.json` e
+`legacy-platform-web/src/i18n/messages_en.json`; le due risorse usano le
+stesse chiavi per evitare traduzioni mancanti.
 
 1. aprire `http://localhost:5173`;
 2. selezionare **Pipeline Runner**;

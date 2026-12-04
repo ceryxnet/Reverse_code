@@ -1,5 +1,10 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { version as appVersion } from '../package.json'
+import { formatSemanticResponse } from './semanticResponse'
+import {
+  translateDocument,
+  type Language
+} from './i18n'
 import {
   Background,
   Controls,
@@ -127,6 +132,9 @@ function TooltipLabel({ text, description }: {
 }
 
 function App() {
+  const [language, setLanguage] = useState<Language>(
+    () => sessionStorage.getItem('reverse-code.language') === 'en' ? 'en' : 'it'
+  )
   const [view, setView] = useState<View>('dashboard')
   const [visitedViews, setVisitedViews] = useState<Set<View>>(
     () => new Set(['dashboard'])
@@ -144,6 +152,25 @@ function App() {
     (item) => item.sourcePath === selectedRepository
   )
   const repositoryName = repositoryOption?.name ?? ''
+
+  useEffect(() => {
+    sessionStorage.setItem('reverse-code.language', language)
+    document.documentElement.lang = language
+    const root = document.querySelector('.app-shell')
+    if (!root) return
+    translateDocument(root, language)
+    const observer = new MutationObserver(() => {
+      translateDocument(root, language)
+    })
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['placeholder', 'title', 'aria-label', 'data-tooltip']
+    })
+    return () => observer.disconnect()
+  }, [language, view, visitedViews, repositories, selectedRepository])
 
   useEffect(() => {
     let disposed = false
@@ -248,6 +275,15 @@ function App() {
               <span className="app-version">Versione {appVersion}</span>
             )}
             <div className="status"><span /> Pipeline offline ready</div>
+            <select
+              className="global-language-select"
+              aria-label="Lingua interfaccia"
+              value={language}
+              onChange={(event) => setLanguage(event.target.value as Language)}
+            >
+              <option value="it">Italiano</option>
+              <option value="en">English</option>
+            </select>
             <select
               className="global-repository-select"
               aria-label="Repository attivo"
@@ -2873,7 +2909,21 @@ function SemanticResults({ repository }: { repository: string }) {
                 <small>Scope: {selected.scope}</small>
                 <small>Modello: {selected.modelName}</small>
               </div>
-              <pre className="semantic-response">{selected.response}</pre>
+              <div className="semantic-response">
+                {formatSemanticResponse(selected.response).map((section, index) => (
+                  <section
+                    className="semantic-response-section"
+                    key={`${section.title}-${index}`}
+                  >
+                    <h3>{section.title}</h3>
+                    <ul>
+                      {section.items.map((item, itemIndex) => (
+                        <li key={`${itemIndex}-${item}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
             </>
           ) : (
             <p className="empty">Seleziona una riga per leggere la risposta completa.</p>
