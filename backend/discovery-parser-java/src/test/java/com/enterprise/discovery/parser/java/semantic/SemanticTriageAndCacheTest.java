@@ -3,6 +3,7 @@ package com.enterprise.discovery.parser.java.semantic;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
@@ -173,20 +174,21 @@ class SemanticTriageAndCacheTest {
                 }
                 """, StandardCharsets.UTF_8);
 
-        var domains = new SemanticTriageAndCache(
-                SemanticExtractionConfig.defaults("http://127.0.0.1"))
-                .domains(root);
+        var service = new SemanticTriageAndCache(
+                SemanticExtractionConfig.defaults("http://127.0.0.1"));
+        var domains = service.domains(root);
 
         assertEquals(1, domains.size());
         assertEquals(1, domains.getFirst().candidates());
-        assertEquals(1, domains.getFirst().javaSources().size());
+        assertTrue(domains.getFirst().javaSources().isEmpty());
+        var javaSources = service.javaSources(
+                root, "ACC", "ACC/ejb/src");
+        assertEquals(1, javaSources.size());
         assertEquals("ACC/ejb/src/EjbFacade.java",
-                domains.getFirst().javaSources().getFirst().sourceFile());
+                javaSources.getFirst().sourceFile());
         assertEquals(List.of("com.example.ejb.EjbFacade"),
-                domains.getFirst().javaSources().getFirst().classes());
+                javaSources.getFirst().classes());
 
-        var service = new SemanticTriageAndCache(
-                SemanticExtractionConfig.defaults("http://127.0.0.1"));
         var initialTriageCandidates = service.candidates(
                 root, new SemanticExtractionScope(
                         "ACC", "ACC/ejb/src", "", "", "", "", 0, 0, 50));
@@ -288,9 +290,11 @@ class SemanticTriageAndCacheTest {
                         SemanticExtractionConfig.defaults("http://127.0.0.1")),
                 candidate);
 
-        assertTrue(prompt.contains("## Regole di business"));
-        assertTrue(prompt.contains("## Evidenze nel sorgente"));
+        assertTrue(prompt.contains("## Business Rules"));
+        assertTrue(prompt.contains("## Source Evidence"));
         assertTrue(prompt.contains("not JSON"));
+        assertFalse(prompt.contains("## Scopo"));
+        assertFalse(prompt.contains("Nessuna evidenza"));
     }
 
     private static void respond(

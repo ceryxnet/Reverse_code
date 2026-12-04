@@ -31,7 +31,6 @@ export function translateDocument(root: ParentNode, language: Language) {
     }
     return translated
   }
-
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const textNodes: Text[] = []
   while (walker.nextNode()) textNodes.push(walker.currentNode as Text)

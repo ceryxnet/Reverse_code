@@ -4,14 +4,14 @@ type SemanticSection = {
 }
 
 const sectionAliases: Array<[RegExp, string]> = [
-  [/^(purpose|scope|scopo|intent|intent.*)$/i, 'Scopo'],
-  [/^(business rules?|rules?|regole.*)$/i, 'Regole di business'],
-  [/^(validations?|validazioni)$/i, 'Validazioni'],
-  [/^(authorization|authorizations?|autorizzazioni|security)$/i, 'Autorizzazioni'],
-  [/^(formulas?|calculations?|calcoli.*)$/i, 'Calcoli e formule'],
-  [/^(outcome|result|results?|esito)$/i, 'Esito'],
-  [/^(evidence|evidenze.*|sources?|citations?)$/i, 'Evidenze nel sorgente'],
-  [/^(limitations?|limits?|assumptions?|unknowns?|limiti.*)$/i, 'Limiti e punti non verificati']
+  [/^(purpose|scope|scopo|intent|intent.*)$/i, 'Purpose'],
+  [/^(business rules?|rules?|regole.*)$/i, 'Business Rules'],
+  [/^(validations?|validazioni)$/i, 'Validations'],
+  [/^(authorization|authorizations?|autorizzazioni|security)$/i, 'Authorizations'],
+  [/^(formulas?|calculations?|calcoli.*)$/i, 'Calculations and Formulas'],
+  [/^(outcome|result|results?|esito)$/i, 'Outcome'],
+  [/^(evidence|evidenze.*|sources?|citations?)$/i, 'Source Evidence'],
+  [/^(limitations?|limits?|assumptions?|unknowns?|limiti.*)$/i, 'Limitations and Unverified Points']
 ]
 
 function normalizeTitle(value: string) {
@@ -57,7 +57,7 @@ function textSections(response: string): SemanticSection[] {
     .replace(/\s*```$/, '')
     .replace(/\r/g, '')
     .split('\n')
-  let current = 'Analisi'
+  let current = 'Analysis'
 
   const append = (item: string) => {
     const value = item.trim().replace(/^[-*•]\s*/, '')
@@ -95,6 +95,6 @@ export function formatSemanticResponse(response: string): SemanticSection[] {
     .trim()
     .replace(/^```(?:json|markdown)?\s*/i, '')
     .replace(/\s*```$/, '')
-  if (!cleaned) return [{ title: 'Analisi', items: ['Nessuna risposta disponibile.'] }]
+  if (!cleaned) return [{ title: 'Analysis', items: ['No response available.'] }]
   return jsonSections(cleaned) ?? textSections(cleaned)
 }

@@ -480,7 +480,10 @@ Il prompt richiede al modello una risposta divisa in capitoli Markdown
 (`Scopo`, `Regole di business`, `Validazioni`, `Autorizzazioni`, `Calcoli e
 formule`, `Esito`, `Evidenze nel sorgente`, `Limiti e punti non verificati`).
 La pagina **Semantic AI Output** normalizza anche JSON, Markdown e testo libero
-storico in sezioni leggibili con elenchi puntati.
+storico in sezioni leggibili con elenchi puntati. Tutto il traffico verso il
+Nodo 2, inclusi system prompt, prompt utente, nomi dei capitoli e risposta
+persistita, usa esclusivamente l'inglese. La lingua selezionata nell'interfaccia
+traduce le etichette ma non modifica il contenuto grezzo scambiato con l'LLM.
 
 ### Che cosa fa esattamente l'estrazione semantica
 
@@ -525,6 +528,12 @@ attualmente candidati al triage semantico. La selezione di una classe
 valorizza automaticamente il relativo **File sorgente esatto**; lo stesso
 campo offre i file EJB del dominio selezionato come autocompletamento
 ricercabile. Le classi del package `ejb` sono incluse nel triage iniziale
+
+Il catalogo iniziale contiene soltanto riepiloghi di dominio e modulo. I file
+Java EJB vengono caricati on demand quando si seleziona il modulo, evitando di
+trasferire o renderizzare migliaia di opzioni durante la scansione di corpus
+grandi. L'elenco **AI CANDIDATES** è paginato a 100 righe e lo scan si ferma
+appena raggiunge il batch richiesto. Le classi del package `ejb` sono incluse nel triage iniziale
 anche quando i metodi hanno complessità bassa o non hanno annotazioni, con
 ragione `EJB_BUSINESS`. Getter, setter, DTO e metodi di solo logging restano
 esclusi. Quando si seleziona un file esatto, **Mostra candidati** elenca i
@@ -929,14 +938,17 @@ delle firme con `trusted=yes`.
 
 ```bash
 chmod +x start-reverse-code.sh
-./start-reverse-code.sh /percorso/assoluto/repository-legacy
+./start-reverse-code.sh \
+  /percorso/assoluto/repository-legacy \
+  /percorso/assoluto/analysis-output
 ```
 
 La directory dei risultati predefinita è `analysis-output/`. È possibile
-modificarla:
+impostarla come secondo argomento oppure tramite `OUTPUT_REPOSITORY`. Il nome
+precedente `ANALYSIS_OUTPUT` resta accettato per retrocompatibilità:
 
 ```bash
-ANALYSIS_OUTPUT=/percorso/output \
+OUTPUT_REPOSITORY=/percorso/output \
   ./start-reverse-code.sh /percorso/repository-legacy
 ```
 

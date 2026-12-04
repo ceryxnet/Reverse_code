@@ -201,6 +201,7 @@
   "pipeline.cancelling": "Cancellation requested…",
   "pipeline.catalogNotLoaded": "Catalog not loaded",
   "pipeline.candidateScan": "Scanning candidates…",
+  "pipeline.structureScan": "Scanning structure…",
   "pipeline.scopeSection": "AI NODE / SCOPE",
   "pipeline.candidateHelp": "Shows the individual methods matching the selected filters without sending them to the AI model.",
   "pipeline.localHelp": "This sequence analyzes the repository without contacting the AI node: inventory, Struts, EJB, Spring, DB2, call graph, E2E, Neo4j, business discovery and documentation.",

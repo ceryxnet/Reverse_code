@@ -159,17 +159,26 @@ function App() {
     const root = document.querySelector('.app-shell')
     if (!root) return
     translateDocument(root, language)
+    let timer: number | undefined
     const observer = new MutationObserver(() => {
-      translateDocument(root, language)
+      if (timer) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        observer.disconnect()
+        translateDocument(root, language)
+        observer.observe(root, {
+          subtree: true,
+          childList: true
+        })
+      }, 75)
     })
     observer.observe(root, {
       subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['placeholder', 'title', 'aria-label', 'data-tooltip']
+      childList: true
     })
-    return () => observer.disconnect()
+    return () => {
+      if (timer) window.clearTimeout(timer)
+      observer.disconnect()
+    }
   }, [language, view, visitedViews, repositories, selectedRepository])
 
   useEffect(() => {
@@ -1558,7 +1567,10 @@ function readSemanticCatalogSession(): {
     }
     return {
       repository: parsed.repository,
-      catalog: parsed.catalog as SemanticDomain[]
+      catalog: (parsed.catalog as SemanticDomain[]).map((domain) => ({
+        ...domain,
+        javaSources: []
+      }))
     }
   } catch {
     return null
@@ -1743,7 +1755,14 @@ function PipelineRunner({
   const [aiCatalog, setAiCatalog] = useState<SemanticDomain[]>(
     savedCatalog?.catalog || []
   )
+  const [aiJavaSources, setAiJavaSources] = useState<Array<{
+    sourceFile: string
+    classes: string[]
+    domain: string
+    module: string
+  }>>([])
   const [aiCandidates, setAiCandidates] = useState<SemanticCandidate[]>([])
+  const [aiCandidateOffset, setAiCandidateOffset] = useState(0)
   const [aiCandidatesLoaded, setAiCandidatesLoaded] = useState(false)
   const [aiCatalogLoading, setAiCatalogLoading] = useState(false)
   const [aiDomain, setAiDomain] = useState('')
@@ -1783,7 +1802,9 @@ function PipelineRunner({
     setAiOffset(0)
     setRuns(pipelineSteps.map((step) => ({ label: step.label, status: 'pending' })))
     sessionStorage.removeItem(semanticCatalogSessionKey)
-    if (repository) void loadAiCatalog()
+    if (repository) {
+      void loadAiCatalog()
+    }
   }, [repository])
 
   function semanticScope(
@@ -2004,15 +2025,7 @@ function PipelineRunner({
   const availableReasons = Array.from(new Set(
     availableModules.flatMap((item) => Object.keys(item.triageReasons))
   )).sort()
-  const ejbModules = availableModules.filter((item) =>
-    (item.javaSources?.length ?? 0) > 0
-  )
-  const availableJavaSources = ejbModules
-    .flatMap((item) => (item.javaSources ?? []).map((source) => ({
-      ...source,
-      domain: item.domain,
-      module: item.module
-    })))
+  const availableJavaSources = aiJavaSources
     .sort((left, right) => left.sourceFile.localeCompare(right.sourceFile))
   const selectedJavaSource = availableJavaSources.find(
     (source) => source.sourceFile === aiSource
@@ -2040,6 +2053,7 @@ function PipelineRunner({
       }))
       setAiCandidates([])
       setAiCandidatesLoaded(false)
+      setAiJavaSources([])
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load semantic catalog')
     } finally {
@@ -2047,15 +2061,52 @@ function PipelineRunner({
     }
   }
 
-  async function loadAiCandidates() {
+  useEffect(() => {
+    if (!repository || !aiDomain || !aiModule) {
+      setAiJavaSources([])
+      return
+    }
+    const controller = new AbortController()
+    const params = new URLSearchParams({
+      repository: repository.trim(),
+      domain: aiDomain,
+      module: aiModule
+    })
+    fetch(`/api/pipelines/semantic-sources?${params}`, {
+      signal: controller.signal
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(
+          `Unable to load Java sources: ${response.status}`
+        )
+        const sources = await response.json() as Array<{
+          sourceFile: string
+          classes: string[]
+        }>
+        setAiJavaSources(sources.map((source) => ({
+          ...source, domain: aiDomain, module: aiModule
+        })))
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === 'AbortError') return
+        setAiJavaSources([])
+        setError(caught instanceof Error
+          ? caught.message
+          : 'Unable to load Java sources')
+      })
+    return () => controller.abort()
+  }, [repository, aiDomain, aiModule])
+
+  async function loadAiCandidates(nextOffset = 0) {
     setAiCatalogLoading(true)
     setError('')
     try {
-      const params = semanticScope({ limit: aiLimit, offset: 0 })
+      const params = semanticScope({ limit: 100, offset: nextOffset })
       params.set('repository', repository.trim())
       setAiCandidates(await getJson<SemanticCandidate[]>(
         `/api/pipelines/semantic-candidates?${params}`
       ))
+      setAiCandidateOffset(nextOffset)
       setAiCandidatesLoaded(true)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load semantic candidates')
@@ -2287,7 +2338,7 @@ function PipelineRunner({
                 disabled={running !== null || aiCatalogLoading || !repository}
                 title="Scansiona localmente i sorgenti per costruire domini, moduli e conteggi; non chiama il Nodo AI."
               >
-                {aiCatalogLoading ? 'Scansione candidati…' : 'Carica domini e moduli'}
+                {aiCatalogLoading ? 'Scansione struttura…' : 'Carica domini e moduli'}
               </button>
             </div>
             <div className="ai-scope-grid">
@@ -2340,21 +2391,18 @@ function PipelineRunner({
                       {item.module} ({item.candidates} candidati)
                     </option>
                   ))}
-                  {ejbModules.map((item) => (
-                    <optgroup
-                      key={`ejb-module-${item.domain}-${item.module}`}
-                      label={`${item.domain} / ${item.module} — classi package EJB`}
-                    >
-                      {(item.javaSources ?? []).map((source) => (
+                  {aiJavaSources.length > 0 && (
+                    <optgroup label={`${aiDomain} / ${aiModule} — classi package EJB`}>
+                      {aiJavaSources.map((source) => (
                           <option
-                            key={`ejb-${item.domain}-${item.module}-${source.sourceFile}`}
-                            value={`${encodeURIComponent(item.domain)}::${encodeURIComponent(item.module)}::${encodeURIComponent(source.sourceFile)}`}
+                            key={`ejb-${source.domain}-${source.module}-${source.sourceFile}`}
+                            value={`${encodeURIComponent(source.domain)}::${encodeURIComponent(source.module)}::${encodeURIComponent(source.sourceFile)}`}
                           >
                             {source.classes.join(', ')}
                           </option>
                       ))}
                     </optgroup>
-                  ))}
+                  )}
                 </select>
               </label>
               <label>
@@ -2462,7 +2510,7 @@ function PipelineRunner({
             <button
               className="secondary-button"
               type="button"
-              onClick={() => void loadAiCandidates()}
+              onClick={() => void loadAiCandidates(0)}
               disabled={running !== null || aiCatalogLoading || !repository}
               title="Mostra i singoli metodi che corrispondono ai filtri selezionati senza inviarli al modello AI."
             >
@@ -2574,6 +2622,25 @@ function PipelineRunner({
                 “qualsiasi”; riprova restringendo un filtro alla volta.
               </p>
             )}
+          </div>
+          <div className="semantic-pagination">
+            <button
+              type="button"
+              disabled={aiCatalogLoading || aiCandidateOffset === 0}
+              onClick={() => void loadAiCandidates(
+                Math.max(0, aiCandidateOffset - 100)
+              )}
+            >
+              ← Precedente
+            </button>
+            <span>Offset {aiCandidateOffset}</span>
+            <button
+              type="button"
+              disabled={aiCatalogLoading || aiCandidates.length < 100}
+              onClick={() => void loadAiCandidates(aiCandidateOffset + 100)}
+            >
+              Successiva →
+            </button>
           </div>
         </div>
       )}
