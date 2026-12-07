@@ -32,23 +32,27 @@ public final class Neo4jGraphLoader {
                     "Graph directory must contain neo4j-nodes.jsonl and neo4j-relationships.jsonl");
         }
         String generation = fingerprint(nodesPath, relationshipsPath);
+        String repository = graphDirectory.getParent() == null
+                ? graphDirectory.getFileName().toString()
+                : graphDirectory.getParent().getFileName().toString()
+                        .replaceFirst("_DISCOVER$", "");
 
         Map<String, String> nodeLabels = new LinkedHashMap<>();
         GraphLoadSummary actual;
         try (Driver driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password));
              Session session = driver.session()) {
             applyConstraints(session);
-            loadNodes(session, nodesPath, nodeLabels, generation);
+            loadNodes(session, nodesPath, nodeLabels, generation, repository);
             loadRelationships(
-                    session, relationshipsPath, nodeLabels, generation);
-            pruneStaleGeneration(session, generation);
+                    session, relationshipsPath, nodeLabels, generation, repository);
+            pruneStaleGeneration(session, generation, repository);
             actual = actualCounts(session);
         }
         return actual;
     }
 
     private long loadNodes(Session session, Path path, Map<String, String> nodeLabels,
-                           String generation)
+                           String generation, String repository)
             throws Exception {
         Map<String, List<Map<String, Object>>> batches = new LinkedHashMap<>();
         long count = 0;
@@ -63,7 +67,7 @@ public final class Neo4jGraphLoader {
                 List<Map<String, Object>> batch = batches.computeIfAbsent(
                         label, ignored -> new ArrayList<>(BATCH_SIZE));
                 batch.add(row);
-                setGeneration(row, generation);
+                setGeneration(row, generation, repository);
                 count++;
                 if (batch.size() == BATCH_SIZE) {
                     loadNodeBatch(session, label, batch);
@@ -83,7 +87,8 @@ public final class Neo4jGraphLoader {
                                List<Map<String, Object>> batch) {
         session.executeWrite(tx -> tx.run(
                 "UNWIND $batch AS row "
-                        + "MERGE (n:" + label + " {key: row.key}) "
+                        + "MERGE (n:" + label
+                        + " {repository: row.properties.repository, key: row.key}) "
                         + "SET n += row.properties "
                         + "RETURN count(n)",
                 Map.of("batch", batch)).consume());
@@ -91,7 +96,7 @@ public final class Neo4jGraphLoader {
 
     private long loadRelationships(Session session, Path path,
                                    Map<String, String> nodeLabels,
-                                   String generation) throws Exception {
+                                   String generation, String repository) throws Exception {
         Map<RelationshipGroup, List<Map<String, Object>>> batches =
                 new LinkedHashMap<>();
         long count = 0;
@@ -113,7 +118,7 @@ public final class Neo4jGraphLoader {
                 List<Map<String, Object>> batch = batches.computeIfAbsent(
                         group, ignored -> new ArrayList<>(BATCH_SIZE));
                 batch.add(row);
-                setGeneration(row, generation);
+                setGeneration(row, generation, repository);
                 count++;
                 if (batch.size() == BATCH_SIZE) {
                     loadRelationshipBatch(session, group, batch);
@@ -134,8 +139,10 @@ public final class Neo4jGraphLoader {
                                        List<Map<String, Object>> batch) {
         session.executeWrite(tx -> tx.run(
                 "UNWIND $batch AS row "
-                        + "MATCH (a:" + group.startLabel() + " {key: row.start}) "
-                        + "MATCH (b:" + group.endLabel() + " {key: row.end}) "
+                        + "MATCH (a:" + group.startLabel()
+                        + " {repository: row.properties.repository, key: row.start}) "
+                        + "MATCH (b:" + group.endLabel()
+                        + " {repository: row.properties.repository, key: row.end}) "
                         + "MERGE (a)-[r:" + group.type() + "]->(b) "
                         + "SET r += row.properties "
                         + "RETURN count(r)",
@@ -143,8 +150,11 @@ public final class Neo4jGraphLoader {
     }
 
     @SuppressWarnings("unchecked")
-    private static void setGeneration(Map<String, Object> row, String generation) {
-        ((Map<String, Object>) row.get("properties")).put("loadGeneration", generation);
+    private static void setGeneration(
+            Map<String, Object> row, String generation, String repository) {
+        Map<String, Object> properties = (Map<String, Object>) row.get("properties");
+        properties.put("loadGeneration", generation);
+        properties.put("repository", repository);
     }
 
     private static String normalizeKey(String id) {
@@ -161,18 +171,23 @@ public final class Neo4jGraphLoader {
         });
     }
 
-    private void pruneStaleGeneration(Session session, String generation) {
+    private void pruneStaleGeneration(
+            Session session, String generation, String repository) {
         session.executeWrite(tx -> {
             tx.run("""
                     MATCH ()-[r]->()
-                    WHERE r.loadGeneration IS NULL OR r.loadGeneration <> $generation
+                    WHERE r.repository = $repository
+                      AND r.loadGeneration <> $generation
                     DELETE r
-                    """, Map.of("generation", generation)).consume();
+                    """, Map.of("generation", generation,
+                            "repository", repository)).consume();
             tx.run("""
                     MATCH (n)
-                    WHERE n.loadGeneration IS NULL OR n.loadGeneration <> $generation
+                    WHERE n.repository = $repository
+                      AND n.loadGeneration <> $generation
                     DETACH DELETE n
-                    """, Map.of("generation", generation)).consume();
+                    """, Map.of("generation", generation,
+                            "repository", repository)).consume();
             return null;
         });
     }

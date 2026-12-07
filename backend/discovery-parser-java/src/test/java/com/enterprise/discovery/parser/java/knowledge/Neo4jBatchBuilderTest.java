@@ -77,6 +77,10 @@ class Neo4jBatchBuilderTest {
         assertTrue(relationships.contains("\"type\":\"EXECUTES_METHOD\""));
         assertTrue(relationships.contains("\"type\":\"ACCESSES_DB2\""));
         assertTrue(relationships.contains("\"type\":\"IMPLEMENTED_BY\""));
+        assertTrue(relationships.contains(
+                "\"start\":\"class:com.example.OrderAction\""));
+        assertTrue(relationships.contains(
+                "\"end\":\"method:com.example.OrderAction.save\""));
     }
 
     @Test
@@ -120,5 +124,27 @@ class Neo4jBatchBuilderTest {
         assertTrue(nodes.contains("\"servletClass\":\"com.example.OrderServlet\""));
         assertTrue(relationships.contains("\"type\":\"TRIGGERS_FLOW\""));
         assertTrue(relationships.contains("\"type\":\"IMPLEMENTED_BY\""));
+    }
+
+    @Test
+    void mapsObjectFunctionAsAnE2eLeaf() throws Exception {
+        Path input = tempDir.resolve("object-function-facts");
+        Files.createDirectories(input);
+        Files.writeString(input.resolve("object-function.jsonl"),
+                """
+                {"kind":"OBJECT_FUNCTION_FLOW","flowId":"of-1","repository":"RBS","entryType":"ACTION","entryName":"/blank","entryClass":"com.example.BlankAction","objectFunction":"PPCA.013","objectName":"CUSTOMER","functionCode":"013","resolutionKind":"CONFIG","resolutionKey":"ppca","declaringType":"com.example.BlankValues","declaringMethod":"create","sourceFile":"BlankValues.java","line":12,"callPath":[],"sourceRefs":[],"sha256":"x"}
+                """, StandardCharsets.UTF_8);
+
+        new Neo4jBatchBuilder().build(input,
+                tempDir.resolve("object-function-graph"));
+        String nodes = Files.readString(
+                tempDir.resolve("object-function-graph/neo4j-nodes.jsonl"));
+        String relationships = Files.readString(
+                tempDir.resolve("object-function-graph/neo4j-relationships.jsonl"));
+
+        assertTrue(nodes.contains("\"label\":\"ObjectFunction\""));
+        assertTrue(relationships.contains("\"type\":\"RESOLVES_FUNCTION\""));
+        assertTrue(relationships.contains(
+                "\"end\":\"object-function:PPCA.013\""));
     }
 }

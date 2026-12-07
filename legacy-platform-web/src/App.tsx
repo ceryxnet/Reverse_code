@@ -317,7 +317,9 @@ function App() {
         {visitedViews.has('source') && <div hidden={view !== 'source'}>
           <SourceExplorer key={repositoryName} repository={repositoryName} />
         </div>}
-        {visitedViews.has('graph') && <div hidden={view !== 'graph'}><KnowledgeGraph /></div>}
+        {visitedViews.has('graph') && <div hidden={view !== 'graph'}>
+          <KnowledgeGraph key={repositoryName} repository={repositoryName} />
+        </div>}
         {visitedViews.has('flows') && <div hidden={view !== 'flows'}>
           <FlowViewer key={repositoryName} repository={repositoryName} />
         </div>}
@@ -704,6 +706,9 @@ type GraphRelationshipView = {
 type GraphResult = {
   nodes: GraphNodeView[]
   relationships: GraphRelationshipView[]
+  total?: number
+  offset?: number
+  limit?: number
 }
 
 type GraphSummary = {
@@ -751,12 +756,14 @@ function graphNodeName(node: GraphNodeView): string {
     }
     case 'StrutsAction':
       return stripPackage(node.key)
+    case 'ObjectFunction':
+      return `${node.key}${properties.objectName ? ` · ${properties.objectName}` : ''}`
     default:
       return className(node.key)
   }
 }
 
-function KnowledgeGraph() {
+function KnowledgeGraph({ repository }: { repository: string }) {
   const [query, setQuery] = useState('')
   const [label, setLabel] = useState('StrutsAction')
   const [summary, setSummary] = useState<GraphSummary | null>(null)
@@ -766,6 +773,7 @@ function KnowledgeGraph() {
   const [error, setError] = useState('')
   const [layer, setLayer] = useState<GraphLayer>('architecture')
   const [showRelationLabels, setShowRelationLabels] = useState(false)
+  const [graphOffset, setGraphOffset] = useState(0)
 
   const defaultLabel = (nextLayer: GraphLayer) => {
     if (nextLayer === 'architecture') return 'StrutsAction'
@@ -775,18 +783,21 @@ function KnowledgeGraph() {
     return label
   }
 
-  async function explore(search = query) {
+  async function explore(search = query, nextOffset = graphOffset) {
     setLoading(true)
     setError('')
     try {
       const params = new URLSearchParams({
+        repository,
         q: search,
         label,
-        limit: layer === 'focus' ? '24' : '12',
+        offset: String(nextOffset),
+        limit: layer === 'flows' ? '1' : layer === 'focus' ? '24' : '12',
         t: Date.now().toString()
       })
       const result = await getJson<GraphResult>(`/phase4/graph/explore?${params}`)
       setGraph(result)
+      setGraphOffset(result.offset ?? nextOffset)
       setSelected(null)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to query the knowledge graph')
@@ -800,12 +811,15 @@ function KnowledgeGraph() {
     setError('')
     try {
       const params = new URLSearchParams({
+        repository,
         q: '',
         label: nextLabel,
-        limit: '12',
+        offset: '0',
+        limit: nextLabel === 'EndToEndFlow' ? '1' : '12',
         t: Date.now().toString()
       })
       setGraph(await getJson<GraphResult>(`/phase4/graph/explore?${params}`))
+      setGraphOffset(0)
       setQuery('')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load graph layer')
@@ -820,6 +834,7 @@ function KnowledgeGraph() {
     setError('')
     try {
       const params = new URLSearchParams({
+        repository,
         key: node.key,
         limit: '24',
         t: Date.now().toString()
@@ -837,15 +852,19 @@ function KnowledgeGraph() {
 
   useEffect(() => {
     Promise.all([
-      getJson<GraphSummary>('/phase4/graph/summary'),
-      getJson<GraphResult>('/phase4/graph/explore?label=StrutsAction&limit=12')
+      getJson<GraphSummary>(
+        `/phase4/graph/summary?repository=${encodeURIComponent(repository)}`
+      ),
+      getJson<GraphResult>(
+        `/phase4/graph/explore?repository=${encodeURIComponent(repository)}&label=StrutsAction&limit=12`
+      )
     ]).then(([graphSummary, initialGraph]) => {
       setSummary(graphSummary)
       setGraph(initialGraph)
     }).catch((caught: unknown) => {
       setError(caught instanceof Error ? caught.message : 'Unable to load knowledge graph')
     }).finally(() => setLoading(false))
-  }, [])
+  }, [repository])
 
   const visibleNodeIds = new Set<string>()
   const prioritizedNodes = [...graph.nodes].sort((left, right) => {
@@ -865,7 +884,8 @@ function KnowledgeGraph() {
     const preferred = layer === 'architecture'
       ? ['StrutsAction', 'EjbBean', 'SpringBean', 'Screen']
       : layer === 'flows'
-        ? ['EndToEndFlow', 'StrutsAction', 'Method', 'DB2Table']
+        ? ['StrutsAction', 'Servlet', 'Class', 'EjbBean', 'SpringBean',
+          'Method', 'DB2Table', 'ObjectFunction', 'EndToEndFlow']
         : layer === 'code'
           ? ['Package', 'Class', 'Method', 'SourceEvidence']
           : ['DB2Table', 'Method', 'EndToEndFlow', 'Class']
@@ -873,15 +893,26 @@ function KnowledgeGraph() {
     return index < 0 ? 10 : index
   }
 
+  const flowPositions = layer === 'flows'
+    ? layeredFlowPositions(prioritizedNodes, visibleRelationships)
+    : new Map<string, { x: number; y: number }>()
   const nodes: Node[] = prioritizedNodes.map((node, index) => {
     const column = index % 6
     const row = Math.floor(index / 6)
     const focused = selected?.id === node.id
-    const position = focused
-      ? { x: 480, y: 280 }
+    const nonFocusedIndex = prioritizedNodes.filter((item) =>
+      item.id !== selected?.id
+    ).findIndex((item) => item.id === node.id)
+    const position = flowPositions.get(node.id) ?? (focused
+      ? { x: 0, y: 0 }
       : selected
-        ? radialPosition(index, prioritizedNodes.length, 420, 235)
-        : { x: column * 260, y: row * 180 }
+        ? radialPosition(
+          Math.max(0, nonFocusedIndex),
+          Math.max(1, prioritizedNodes.length - 1),
+          680,
+          430
+        )
+        : { x: column * 310, y: row * 150 })
     return {
       id: node.id,
       position,
@@ -892,6 +923,7 @@ function KnowledgeGraph() {
       },
       style: {
         background: node.label === 'DB2Table' ? '#3a2c14'
+          : node.label === 'ObjectFunction' ? '#3a1f3f'
           : node.label === 'StrutsAction' ? '#173b54'
             : node.label === 'EjbBean' || node.label === 'SpringBean' ? '#263052'
               : '#10283d',
@@ -899,7 +931,18 @@ function KnowledgeGraph() {
         border: node.label === 'EndToEndFlow' ? '2px solid #55c895'
           : '1px solid #20c4d8',
         borderRadius: 8,
-        padding: 10
+        padding: 12,
+        width: 250,
+        minHeight: 72,
+        boxSizing: 'border-box',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        textAlign: 'center',
+        whiteSpace: 'normal',
+        overflowWrap: 'anywhere',
+        wordBreak: 'break-word',
+        lineHeight: 1.35
       }
     }
   })
@@ -922,7 +965,8 @@ function KnowledgeGraph() {
       <div className="knowledge-toolbar panel">
         <form onSubmit={(event) => {
           event.preventDefault()
-          void explore()
+          setGraphOffset(0)
+          void explore(query, 0)
         }}>
           <input
             className="search"
@@ -991,6 +1035,30 @@ function KnowledgeGraph() {
             Etichette relazioni
           </label>
         </div>
+        {layer === 'flows' && label === 'EndToEndFlow' && (
+          <div className="graph-flow-navigation">
+            <button
+              type="button"
+              disabled={loading || graphOffset === 0}
+              onClick={() => void explore(query, graphOffset - 1)}
+            >
+              ← Flusso precedente
+            </button>
+            <strong>
+              Flusso {Math.min(graphOffset + 1, graph.total ?? 0)}
+              {' '}di {(graph.total ?? 0).toLocaleString()}
+            </strong>
+            <button
+              type="button"
+              disabled={loading
+                || !graph.total
+                || graphOffset + 1 >= graph.total}
+              onClick={() => void explore(query, graphOffset + 1)}
+            >
+              Flusso successivo →
+            </button>
+          </div>
+        )}
         {error && <div className="runner-error">{error}</div>}
       </div>
       <div className="knowledge-workspace">
@@ -999,6 +1067,8 @@ function KnowledgeGraph() {
             nodes={nodes}
             edges={edges}
             fitView
+            nodesDraggable
+            minZoom={0.2}
             onNodeClick={(_event, clicked) => {
               const node = clicked.data.node as GraphNodeView
               void inspect(node)
@@ -1052,7 +1122,8 @@ function visibleRelationship(type: string, layer: GraphLayer) {
     ]),
     flows: new Set([
       'TRIGGERS_FLOW', 'INVOKES_EJB', 'INVOKES_SPRING',
-      'EXECUTES_METHOD', 'PART_OF_FLOW', 'ACCESSES_DB2'
+      'IMPLEMENTED_BY', 'EXECUTES_METHOD', 'CALLS', 'PART_OF_FLOW',
+      'ACCESSES_DB2', 'READS_TABLE', 'WRITES_TABLE', 'RESOLVES_FUNCTION'
     ]),
     code: new Set(['CONTAINS', 'CALLS', 'IMPLEMENTED_BY', 'PROVENANCE']),
     data: new Set([
@@ -1066,9 +1137,66 @@ function visibleRelationship(type: string, layer: GraphLayer) {
 function radialPosition(index: number, total: number, radiusX: number, radiusY: number) {
   const angle = (Math.PI * 2 * index) / Math.max(1, total)
   return {
-    x: 480 + Math.cos(angle) * radiusX,
-    y: 280 + Math.sin(angle) * radiusY
+    x: Math.cos(angle) * radiusX,
+    y: Math.sin(angle) * radiusY
   }
+}
+
+function layeredFlowPositions(
+    graphNodes: GraphNodeView[],
+    relationships: GraphRelationshipView[]) {
+    const ids = new Set(graphNodes.map((node) => node.id))
+    const outgoing = new Map<string, string[]>()
+    const incoming = new Map<string, number>()
+    graphNodes.forEach((node) => incoming.set(node.id, 0))
+    relationships.forEach((relationship) => {
+      if (!ids.has(relationship.source) || !ids.has(relationship.target)) return
+      outgoing.set(relationship.source, [
+        ...(outgoing.get(relationship.source) ?? []),
+        relationship.target
+      ])
+      incoming.set(relationship.target, (incoming.get(relationship.target) ?? 0) + 1)
+    })
+    const depth = new Map<string, number>()
+    const queue = graphNodes
+      .filter((node) => (incoming.get(node.id) ?? 0) === 0
+        || node.label === 'StrutsAction'
+        || node.label === 'Servlet')
+      .map((node) => node.id)
+    queue.forEach((id) => depth.set(id, 0))
+    if (queue.length === 0 && graphNodes[0]) {
+      queue.push(graphNodes[0].id)
+      depth.set(graphNodes[0].id, 0)
+    }
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const current = queue[cursor]
+      const nextDepth = (depth.get(current) ?? 0) + 1
+      for (const target of outgoing.get(current) ?? []) {
+        if (!depth.has(target) || (depth.get(target) ?? 0) < nextDepth) {
+          depth.set(target, nextDepth)
+          if (!queue.includes(target)) queue.push(target)
+        }
+      }
+    }
+    graphNodes.forEach((node) => {
+      if (!depth.has(node.id)) depth.set(node.id, 0)
+    })
+    const rows = new Map<number, GraphNodeView[]>()
+    graphNodes.forEach((node) => {
+      const level = depth.get(node.id) ?? 0
+      rows.set(level, [...(rows.get(level) ?? []), node])
+    })
+    const positions = new Map<string, { x: number; y: number }>()
+    for (const [level, levelNodes] of rows) {
+      levelNodes.sort((left, right) => left.key.localeCompare(right.key))
+      levelNodes.forEach((node, index) => {
+        positions.set(node.id, {
+          x: level * 330,
+          y: index * 150 - ((levelNodes.length - 1) * 150) / 2
+        })
+      })
+    }
+  return positions
 }
 
 function FlowViewer({ repository }: { repository: string }) {

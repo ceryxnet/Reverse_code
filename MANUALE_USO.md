@@ -717,8 +717,11 @@ Le relazioni principali sono `CALLS`, `CONTAINS`, `ROUTES_TO`,
 Usare il campo di ricerca per classi, azioni, servizi o tabelle; selezionare un
 nodo per espanderne il vicinato. Il pannello laterale mostra metadati e
 riferimenti sorgente. I caricamenti sono idempotenti e rimuovono nodi/relazioni
-non presenti nella generazione corrente soltanto dopo il completamento del
-nuovo caricamento.
+I caricamenti successivi sono idempotenti e si aggiungono allo stesso grafo
+globale: caricare un secondo repository non elimina nodi e relazioni del primo.
+La vista **Flussi E2E** dispone il percorso dal punto di ingresso
+Struts/Servlet attraverso classi e servizi fino a tabelle DB2 oppure oggetti
+funzione.
 
 Per evitare visualizzazioni troppo dense, la mappa è suddivisa in quattro viste:
 
