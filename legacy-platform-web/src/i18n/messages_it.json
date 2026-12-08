@@ -110,6 +110,8 @@
   "pipeline.showCandidates": "Mostra candidati del filtro",
   "pipeline.runSemantic": "Esegui estrazione semantica AI",
   "pipeline.aiRunning": "Nodo AI in esecuzione…",
+  "pipeline.preparingCandidates": "Preparazione candidati…",
+  "pipeline.analyzedByLlm": "analizzati dal LLM",
   "pipeline.candidates": "Metodi eseguibili singolarmente",
   "pipeline.class": "Classe",
   "pipeline.complexity": "Complessità",

@@ -61,6 +61,14 @@ public final class SemanticTriageAndCache {
             Path sourceRoot, Path outputDirectory,
             SemanticExtractionScope scope, AtomicBoolean cancelRequested,
             LongConsumer progress) throws Exception {
+        return extract(sourceRoot, outputDirectory, scope,
+                cancelRequested, ignored -> { }, progress);
+    }
+
+    public SemanticExtractionSummary extract(
+            Path sourceRoot, Path outputDirectory,
+            SemanticExtractionScope scope, AtomicBoolean cancelRequested,
+            LongConsumer total, LongConsumer progress) throws Exception {
         Files.createDirectories(outputDirectory);
         validateNode();
         Path cachePath = outputDirectory.resolve("semantic-response-cache.jsonl");
@@ -77,8 +85,10 @@ public final class SemanticTriageAndCache {
                 .skip(scope.offset())
                 .limit(scope.limit())
                 .toList();
+        total.accept(selected.size());
         Path findingsPath = outputDirectory.resolve(scope.fileName());
         if (selected.isEmpty()) {
+            total.accept(0);
             return new SemanticExtractionSummary(
                     0, triage.excluded(), 0, 0, 0, 0, 0);
         }
@@ -88,6 +98,7 @@ public final class SemanticTriageAndCache {
         long failures = 0;
         long circuitOpen = 0;
         long payloadBytes = 0;
+        long processedCandidates = 0;
 
         try (BufferedWriter findingsWriter = Files.newBufferedWriter(findingsPath,
                 StandardCharsets.UTF_8, StandardOpenOption.CREATE,
@@ -113,6 +124,8 @@ public final class SemanticTriageAndCache {
                 } else {
                     if (Instant.now().isBefore(circuitOpenUntil)) {
                         circuitOpen++;
+                        processedCandidates++;
+                        progress.accept(processedCandidates);
                         continue;
                     }
                     inferenceCalls++;
@@ -153,7 +166,8 @@ public final class SemanticTriageAndCache {
                         response == null ? "" : response, Instant.now().toString());
                 findingsWriter.write(toFindingJson(finding));
                 findingsWriter.newLine();
-                progress.accept(inferenceCalls + cacheHits + failures + circuitOpen);
+                processedCandidates++;
+                progress.accept(processedCandidates);
             }
         }
         if (inferenceCalls > 0 && cacheHits == 0 && failures >= inferenceCalls) {

@@ -208,6 +208,8 @@ td { color: #bed0d8; }
 .runner-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .run-button.ai-button { background: #bba4ff; color: #151025; }
 .semantic-job-control { border: 1px solid #66538d; border-radius: 9px; background: #171326; padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.semantic-job-progress { width: 220px; max-width: 100%; height: 6px; margin-top: 8px; overflow: hidden; border-radius: 999px; background: #291f42; }
+.semantic-job-progress span { display: block; height: 100%; min-width: 0; border-radius: inherit; background: linear-gradient(90deg, #8f72d8, #bba4ff); transition: width .25s ease; }
 .semantic-job-control strong, .semantic-job-control span, .semantic-job-control small { display: block; }
 .semantic-job-control strong { color: #d9c9ff; font-size: 12px; }
 .semantic-job-control span { color: #b5a7cf; font-size: 11px; margin-top: 3px; }

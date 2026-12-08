@@ -100,11 +100,20 @@ class SemanticTriageAndCacheTest {
                     AiNodeProvider.LMSTUDIO, "local-model",
                     Duration.ofSeconds(2), 1, 12000, 3, Duration.ofSeconds(1));
 
+            java.util.concurrent.atomic.AtomicLong total =
+                    new java.util.concurrent.atomic.AtomicLong();
+            java.util.concurrent.atomic.AtomicLong progress =
+                    new java.util.concurrent.atomic.AtomicLong();
             SemanticExtractionSummary summary = new SemanticTriageAndCache(config)
-                    .extract(root, tempDir.resolve("openai-output"));
+                    .extract(root, tempDir.resolve("openai-output"),
+                            SemanticExtractionScope.all(),
+                            new java.util.concurrent.atomic.AtomicBoolean(),
+                            total::set, progress::set);
 
             assertEquals(1, summary.inferenceCalls());
             assertEquals(0, summary.failures());
+            assertEquals(1, total.get());
+            assertEquals(1, progress.get());
         } finally {
             server.stop(0);
         }

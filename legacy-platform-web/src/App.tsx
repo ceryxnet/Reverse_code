@@ -1606,6 +1606,8 @@ type SemanticJob = {
   state?: 'QUEUED' | 'RUNNING' | 'CANCELLING' |
     'COMPLETED' | 'FAILED' | 'CANCELLED'
   processed?: number
+  total?: number
+  progressPercent?: number
   startedAt?: string
   finishedAt?: string
   error?: string
@@ -2052,7 +2054,7 @@ function PipelineRunner({
           ? {
             ...run,
             status: 'running',
-            detail: `${job.state} · ${job.processed ?? 0} candidati elaborati`
+            detail: formatSemanticProgress(job)
           }
           : run
       ))
@@ -2664,8 +2666,20 @@ function PipelineRunner({
               <div>
                 <strong>{semanticJob.state}</strong>
                 <span>
-                  {semanticJob.processed ?? 0} candidati elaborati
+                  {formatSemanticProgress(semanticJob)}
                 </span>
+                <div
+                  className="semantic-job-progress"
+                  role="progressbar"
+                  aria-label="Progresso analisi AI"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={semanticJob.progressPercent ?? 0}
+                >
+                  <span style={{
+                    width: `${semanticJob.progressPercent ?? 0}%`
+                  }} />
+                </div>
                 <small>Job {semanticJob.id}</small>
               </div>
               <button
@@ -2805,6 +2819,14 @@ function PipelineRunner({
       </div>
     </section>
   )
+}
+
+function formatSemanticProgress(job: SemanticJob) {
+  const processed = job.processed ?? 0
+  const total = job.total ?? 0
+  return total > 0
+    ? `${processed} di ${total} analizzati dal LLM (${job.progressPercent ?? 0}%)`
+    : 'Preparazione candidati…'
 }
 
 type SemanticResultItem = {
