@@ -4,11 +4,13 @@ param(
     [string]$SourceRepository,
 
     [string]$AnalysisOutput = (Join-Path $PSScriptRoot "analysis-output"),
-    [string]$PostgresAdminPassword = "postgres",
-    [string]$PostgresAppPassword = "change-me",
-    [string]$Neo4jPassword = $PostgresAppPassword,
+    [string]$PostgresHost = "localhost",
     [ValidateRange(1, 65535)]
     [int]$PostgresPort = 5432,
+    [string]$PostgresDatabase = "legacy_discovery",
+    [string]$PostgresUser = "legacy",
+    [string]$PostgresPassword = "change-me",
+    [string]$Neo4jPassword = "change-me",
     [string]$Neo4jVersion = "5.26.12"
 )
 
@@ -128,9 +130,9 @@ if (-not (Test-Path $neo4jHome)) {
     }
 }
 
-$env:POSTGRES_JDBC_URL = "jdbc:postgresql://localhost:$PostgresPort/legacy_discovery"
-$env:POSTGRES_USER = "legacy"
-$env:POSTGRES_PASSWORD = $PostgresAppPassword
+$env:POSTGRES_JDBC_URL = "jdbc:postgresql://${PostgresHost}:$PostgresPort/$PostgresDatabase"
+$env:POSTGRES_USER = $PostgresUser
+$env:POSTGRES_PASSWORD = $PostgresPassword
 $env:NEO4J_URI = "bolt://localhost:7687"
 $env:NEO4J_USERNAME = "neo4j"
 $env:NEO4J_PASSWORD = $Neo4jPassword
@@ -148,80 +150,24 @@ if (-not $psqlPath) {
     }
 }
 if (-not $psqlPath) {
-    throw "PostgreSQL non è installato o psql.exe non è disponibile. Installare PostgreSQL localmente e aggiungere la sua cartella bin al PATH."
+    throw "Il client PostgreSQL psql.exe non è disponibile. Installare i PostgreSQL Command Line Tools e aggiungere la cartella bin al PATH."
 }
 
 $previousPostgresPassword = $env:PGPASSWORD
 try {
-    $env:PGPASSWORD = $PostgresAdminPassword
-    Write-Host "Verifica PostgreSQL locale con pgvector..."
-    $postgresReady = $false
-    & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "SELECT 1" *> $null
-    $postgresReady = $LASTEXITCODE -eq 0
-    if (-not $postgresReady) {
-        $postgresServices = @(Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue)
-        $postgresService = $postgresServices |
-            Where-Object { $_.Status -eq "Running" } |
-            Select-Object -First 1
-        if (-not $postgresService) {
-            $postgresService = $postgresServices | Select-Object -First 1
-            if ($postgresService) {
-                Write-Host "Avvio del servizio PostgreSQL locale..."
-                Start-Service -InputObject $postgresService
-            }
-        }
-
-        for ($attempt = 0; $attempt -lt 60; $attempt++) {
-            & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "SELECT 1" *> $null
-            if ($LASTEXITCODE -eq 0) {
-                $postgresReady = $true
-                break
-            }
-            Start-Sleep -Seconds 2
-        }
-    }
-    if (-not $postgresReady) {
-        throw "PostgreSQL locale non è raggiungibile sulla porta $PostgresPort. Avviare il servizio e verificare la password amministratore passata con -PostgresAdminPassword."
+    $env:PGPASSWORD = $PostgresPassword
+    Write-Host "Verifica connessione a PostgreSQL $PostgresHost`:$PostgresPort/$PostgresDatabase..."
+    & $psqlPath -X -w -h $PostgresHost -p $PostgresPort -U $PostgresUser -d $PostgresDatabase -v "ON_ERROR_STOP=1" -c "SELECT 1" *> $null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Connessione a PostgreSQL non riuscita. Verificare host, porta, database, credenziali e che il server sia raggiungibile."
     }
 
-    $escapedAdminPassword = $PostgresAdminPassword.Replace("'", "''")
-    $escapedAppPassword = $PostgresAppPassword.Replace("'", "''")
-    $roleExists = & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -tAc "SELECT 1 FROM pg_roles WHERE rolname='legacy'"
+    $vectorExtension = & $psqlPath -X -w -h $PostgresHost -p $PostgresPort -U $PostgresUser -d $PostgresDatabase -v "ON_ERROR_STOP=1" -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'"
     if ($LASTEXITCODE -ne 0) {
-        throw "Impossibile verificare il ruolo legacy nel PostgreSQL locale."
+        throw "Impossibile verificare pgvector nel database $PostgresDatabase."
     }
-    $roleExistsText = if ($null -eq $roleExists) { "" } else { $roleExists.ToString().Trim() }
-    if ($roleExistsText -eq "1") {
-        $roleSql = "ALTER ROLE legacy WITH LOGIN PASSWORD '$escapedAppPassword';"
-    }
-    else {
-        $roleSql = "CREATE ROLE legacy LOGIN PASSWORD '$escapedAppPassword';"
-    }
-    & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "ALTER ROLE postgres WITH PASSWORD '$escapedAdminPassword'; $roleSql"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Configurazione dei ruoli PostgreSQL fallita."
-    }
-
-    $databaseExists = & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -tAc "SELECT 1 FROM pg_database WHERE datname='legacy_discovery'"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Impossibile verificare il database legacy_discovery."
-    }
-    $databaseExistsText = if ($null -eq $databaseExists) { "" } else { $databaseExists.ToString().Trim() }
-    if ($databaseExistsText -ne "1") {
-        & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "CREATE DATABASE legacy_discovery OWNER legacy;"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Creazione del database legacy_discovery fallita."
-        }
-    }
-    else {
-        & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "ALTER DATABASE legacy_discovery OWNER TO legacy;"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Impostazione del proprietario del database legacy_discovery fallita."
-        }
-    }
-    & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "legacy_discovery" -v "ON_ERROR_STOP=1" -c "CREATE EXTENSION IF NOT EXISTS vector;"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Installazione dell'estensione pgvector fallita. Installare pgvector per la versione del PostgreSQL locale e riprovare."
+    if ($null -eq $vectorExtension -or $vectorExtension.ToString().Trim() -ne "1") {
+        throw "pgvector non è abilitato nel database $PostgresDatabase. Installare pgvector sul server e creare l'estensione con: CREATE EXTENSION vector;"
     }
 }
 finally {
