@@ -8,7 +8,7 @@ param(
     [string]$PostgresAppPassword = "change-me",
     [string]$Neo4jPassword = $PostgresAppPassword,
     [ValidateRange(1, 65535)]
-    [int]$PostgresPort = 5433,
+    [int]$PostgresPort = 5432,
     [string]$Neo4jVersion = "5.26.12"
 )
 
@@ -95,12 +95,6 @@ Assert-Command "java" "EclipseAdoptium.Temurin.25.JDK"
 Assert-Command "node" "OpenJS.NodeJS.LTS"
 Assert-SupportedNodeVersion
 
-Assert-Command "docker" "Docker.DockerDesktop"
-& docker info --format "{{.ServerVersion}}" *> $null
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker Desktop non risulta avviato. Avviare Docker Desktop e rilanciare lo script."
-}
-
 $mavenVersion = "3.9.11"
 $mavenHome = Join-Path $PSScriptRoot ".runtime\apache-maven-$mavenVersion"
 $mavenZip = Join-Path $PSScriptRoot ".runtime\apache-maven-$mavenVersion-bin.zip"
@@ -143,68 +137,100 @@ $env:NEO4J_PASSWORD = $Neo4jPassword
 $env:RAG_INPUT_DIRECTORY = $outputPath
 $env:DISCOVERY_API_PORT = "8081"
 $env:SOURCE_REPOSITORY = $sourcePath
-$env:REVERSE_CODE_POSTGRES_ADMIN_PASSWORD = $PostgresAdminPassword
-$env:REVERSE_CODE_POSTGRES_PORT = $PostgresPort.ToString()
-$windowsComposeFile = Join-Path $PSScriptRoot "docker-compose.windows.yml"
-
-Write-Host "Avvio PostgreSQL con pgvector in Docker..."
-& docker compose -f $windowsComposeFile up -d postgres
-if ($LASTEXITCODE -ne 0) {
-    throw "Avvio del container PostgreSQL/pgvector fallito."
-}
-
-$postgresReady = $false
-for ($attempt = 0; $attempt -lt 60; $attempt++) {
-    & docker exec reverse-code-postgres pg_isready -U postgres -d postgres *> $null
-    if ($LASTEXITCODE -eq 0) {
-        $postgresReady = $true
-        break
+$psqlPath = (Get-Command "psql.exe" -ErrorAction SilentlyContinue).Source
+if (-not $psqlPath) {
+    $postgresInstallRoot = Join-Path $env:ProgramFiles "PostgreSQL"
+    if (Test-Path $postgresInstallRoot) {
+        $psqlPath = Get-ChildItem $postgresInstallRoot -Directory |
+            ForEach-Object { Join-Path $_.FullName "bin\psql.exe" } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
     }
-    Start-Sleep -Seconds 2
 }
-if (-not $postgresReady) {
-    $postgresLogs = & docker logs --tail 40 reverse-code-postgres 2>&1
-    throw "PostgreSQL/pgvector non è diventato disponibile. Log:`n$postgresLogs"
+if (-not $psqlPath) {
+    throw "PostgreSQL non è installato o psql.exe non è disponibile. Installare PostgreSQL localmente e aggiungere la sua cartella bin al PATH."
 }
 
-$escapedAdminPassword = $PostgresAdminPassword.Replace("'", "''")
-$escapedAppPassword = $PostgresAppPassword.Replace("'", "''")
-$roleExists = & docker exec reverse-code-postgres psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='legacy'"
-if ($LASTEXITCODE -ne 0) {
-    throw "Impossibile verificare il ruolo legacy nel container PostgreSQL."
-}
-$roleExistsText = if ($null -eq $roleExists) { "" } else { $roleExists.ToString().Trim() }
-if ($roleExistsText -eq "1") {
-    $roleSql = "ALTER ROLE legacy WITH LOGIN PASSWORD '$escapedAppPassword';"
-}
-else {
-    $roleSql = "CREATE ROLE legacy LOGIN PASSWORD '$escapedAppPassword';"
-}
-& docker exec reverse-code-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE postgres WITH PASSWORD '$escapedAdminPassword'; $roleSql"
-if ($LASTEXITCODE -ne 0) {
-    throw "Configurazione dei ruoli PostgreSQL fallita."
-}
+$previousPostgresPassword = $env:PGPASSWORD
+try {
+    $env:PGPASSWORD = $PostgresAdminPassword
+    Write-Host "Verifica PostgreSQL locale con pgvector..."
+    $postgresReady = $false
+    & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "SELECT 1" *> $null
+    $postgresReady = $LASTEXITCODE -eq 0
+    if (-not $postgresReady) {
+        $postgresServices = @(Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue)
+        $postgresService = $postgresServices |
+            Where-Object { $_.Status -eq "Running" } |
+            Select-Object -First 1
+        if (-not $postgresService) {
+            $postgresService = $postgresServices | Select-Object -First 1
+            if ($postgresService) {
+                Write-Host "Avvio del servizio PostgreSQL locale..."
+                Start-Service -InputObject $postgresService
+            }
+        }
 
-$databaseExists = & docker exec reverse-code-postgres psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='legacy_discovery'"
-if ($LASTEXITCODE -ne 0) {
-    throw "Impossibile verificare il database legacy_discovery."
-}
-$databaseExistsText = if ($null -eq $databaseExists) { "" } else { $databaseExists.ToString().Trim() }
-if ($databaseExistsText -ne "1") {
-    & docker exec reverse-code-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE legacy_discovery OWNER legacy;"
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "SELECT 1" *> $null
+            if ($LASTEXITCODE -eq 0) {
+                $postgresReady = $true
+                break
+            }
+            Start-Sleep -Seconds 2
+        }
+    }
+    if (-not $postgresReady) {
+        throw "PostgreSQL locale non è raggiungibile sulla porta $PostgresPort. Avviare il servizio e verificare la password amministratore passata con -PostgresAdminPassword."
+    }
+
+    $escapedAdminPassword = $PostgresAdminPassword.Replace("'", "''")
+    $escapedAppPassword = $PostgresAppPassword.Replace("'", "''")
+    $roleExists = & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -tAc "SELECT 1 FROM pg_roles WHERE rolname='legacy'"
     if ($LASTEXITCODE -ne 0) {
-        throw "Creazione del database legacy_discovery fallita."
+        throw "Impossibile verificare il ruolo legacy nel PostgreSQL locale."
     }
-}
-else {
-    & docker exec reverse-code-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE legacy_discovery OWNER TO legacy;"
+    $roleExistsText = if ($null -eq $roleExists) { "" } else { $roleExists.ToString().Trim() }
+    if ($roleExistsText -eq "1") {
+        $roleSql = "ALTER ROLE legacy WITH LOGIN PASSWORD '$escapedAppPassword';"
+    }
+    else {
+        $roleSql = "CREATE ROLE legacy LOGIN PASSWORD '$escapedAppPassword';"
+    }
+    & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "ALTER ROLE postgres WITH PASSWORD '$escapedAdminPassword'; $roleSql"
     if ($LASTEXITCODE -ne 0) {
-        throw "Impostazione del proprietario del database legacy_discovery fallita."
+        throw "Configurazione dei ruoli PostgreSQL fallita."
+    }
+
+    $databaseExists = & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -tAc "SELECT 1 FROM pg_database WHERE datname='legacy_discovery'"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Impossibile verificare il database legacy_discovery."
+    }
+    $databaseExistsText = if ($null -eq $databaseExists) { "" } else { $databaseExists.ToString().Trim() }
+    if ($databaseExistsText -ne "1") {
+        & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "CREATE DATABASE legacy_discovery OWNER legacy;"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Creazione del database legacy_discovery fallita."
+        }
+    }
+    else {
+        & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "postgres" -v "ON_ERROR_STOP=1" -c "ALTER DATABASE legacy_discovery OWNER TO legacy;"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Impostazione del proprietario del database legacy_discovery fallita."
+        }
+    }
+    & $psqlPath -X -w -h "127.0.0.1" -p $PostgresPort -U "postgres" -d "legacy_discovery" -v "ON_ERROR_STOP=1" -c "CREATE EXTENSION IF NOT EXISTS vector;"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installazione dell'estensione pgvector fallita. Installare pgvector per la versione del PostgreSQL locale e riprovare."
     }
 }
-& docker exec reverse-code-postgres psql -U postgres -d legacy_discovery -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;"
-if ($LASTEXITCODE -ne 0) {
-    throw "Installazione dell'estensione pgvector nel database legacy_discovery fallita."
+finally {
+    if ($null -eq $previousPostgresPassword) {
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:PGPASSWORD = $previousPostgresPassword
+    }
 }
 
 $backendRoot = Join-Path $PSScriptRoot "backend"
