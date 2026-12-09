@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 import org.w3c.dom.Document;
@@ -49,7 +50,8 @@ import org.xml.sax.InputSource;
 public final class ObjectFunctionFlowExtractor {
     private static final int MAX_DEPTH = 24;
     private static final int MAX_FLOWS = 50_000;
-    private static final int MAX_CACHE_FILES = 96;
+    private static final int MAX_CACHE_FILES = 24;
+    private static final int SYMBOL_RESOLUTION_BUDGET = 10_000;
     private static final Pattern OBJECT_FUNCTION =
             Pattern.compile("^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+$");
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -406,46 +408,70 @@ public final class ObjectFunctionFlowExtractor {
     private List<MethodLocation> resolveTargets(
             ParserState state, MethodIndex index, MethodLocation caller,
             MethodDeclaration method, MethodCallExpr call) {
+        if (call.getScope().isEmpty()) {
+            List<MethodLocation> local = locations(
+                    index, caller.type(), call.getNameAsString(),
+                    call.getArguments().size());
+            if (!local.isEmpty()) return local;
+        } else {
+            String type = scopeType(state, call.getScope().orElseThrow(), method);
+            List<MethodLocation> resolvedByAst = resolveByDeclaredType(
+                    index, type, call.getNameAsString(), call.getArguments().size());
+            if (!resolvedByAst.isEmpty()) return resolvedByAst;
+        }
+
+        if (!state.trySymbolResolution()) return List.of();
         try {
             var resolved = call.resolve();
-            String type = resolved.declaringType().getQualifiedName();
-            List<MethodLocation> exact = locations(index, type, call.getNameAsString(),
-                    call.getArguments().size());
-            if (exact.stream().anyMatch(MethodLocation::concrete)) {
-                return exact.stream().filter(MethodLocation::concrete).toList();
-            }
-            List<MethodLocation> implementations = implementationLocations(
-                    index, type, call.getNameAsString(), call.getArguments().size());
-            if (!implementations.isEmpty()) return implementations;
+            return resolveByDeclaredType(
+                    index, resolved.declaringType().getQualifiedName(),
+                    call.getNameAsString(), call.getArguments().size());
         } catch (RuntimeException | StackOverflowError ignored) {
-            // Continue with AST-local type evidence.
+            return List.of();
         }
-        if (call.getScope().isEmpty()) {
-            return locations(index, caller.type(), call.getNameAsString(),
-                    call.getArguments().size());
-        }
-        String type = scopeType(call.getScope().orElseThrow(), method);
-        List<MethodLocation> exact = locations(index, type, call.getNameAsString(),
-                call.getArguments().size());
-        if (!exact.isEmpty()) return exact;
-        String simple = type.contains(".") ? type.substring(type.lastIndexOf('.') + 1)
-                : type;
-        if (simple.isBlank()) return List.of();
-        return locationsBySimpleType(index, simple, call.getNameAsString(),
-                call.getArguments().size());
     }
 
-    private static String scopeType(Expression scope, MethodDeclaration method) {
+    private static List<MethodLocation> resolveByDeclaredType(
+            MethodIndex index, String type, String method, int arity) {
+        if (type.isBlank()) return List.of();
+        List<MethodLocation> exact = locations(index, type, method, arity);
+        List<MethodLocation> concrete = exact.stream()
+                .filter(MethodLocation::concrete).toList();
+        if (!concrete.isEmpty()) return concrete;
+        List<MethodLocation> implementations =
+                implementationLocations(index, type, method, arity);
+        if (!implementations.isEmpty()) return implementations;
+        return locationsBySimpleType(index, simpleName(type), method, arity)
+                .stream().filter(MethodLocation::concrete).toList();
+    }
+
+    private static String scopeType(
+            ParserState state, Expression scope, MethodDeclaration method) {
+        if (scope.isNameExpr()) {
+            String variable = scope.asNameExpr().getNameAsString();
+            String declaredType = method.findAll(VariableDeclarator.class).stream()
+                    .filter(declaration -> declaration.getNameAsString().equals(variable))
+                    .map(VariableDeclarator::getTypeAsString)
+                    .findFirst().orElse("");
+            if (!declaredType.isBlank()) return declaredType;
+            String parameterType = method.getParameters().stream()
+                    .filter(parameter -> parameter.getNameAsString().equals(variable))
+                    .map(parameter -> parameter.getTypeAsString())
+                    .findFirst().orElse("");
+            if (!parameterType.isBlank()) return parameterType;
+            String fieldType = method.findAncestor(ClassOrInterfaceDeclaration.class)
+                    .map(type -> type.getFields().stream()
+                            .flatMap(field -> field.getVariables().stream())
+                            .filter(field -> field.getNameAsString().equals(variable))
+                            .map(VariableDeclarator::getTypeAsString)
+                            .findFirst().orElse(""))
+                    .orElse("");
+            if (!fieldType.isBlank()) return fieldType;
+        }
+        if (!state.trySymbolResolution()) return "";
         try {
             return scope.calculateResolvedType().describe();
         } catch (RuntimeException ignored) {
-            if (scope.isNameExpr()) {
-                String variable = scope.asNameExpr().getNameAsString();
-                return method.findAll(VariableDeclarator.class).stream()
-                        .filter(declaration -> declaration.getNameAsString().equals(variable))
-                        .findFirst().map(declaration -> declaration.getTypeAsString())
-                        .orElse("");
-            }
             return "";
         }
     }
@@ -661,6 +687,8 @@ public final class ObjectFunctionFlowExtractor {
                         return size() > MAX_CACHE_FILES;
                     }
                 };
+        private final AtomicInteger symbolResolutionBudget =
+                new AtomicInteger(SYMBOL_RESOLUTION_BUDGET);
 
         private ParserState(JavaParser parser) {
             this.parser = parser;
@@ -668,5 +696,9 @@ public final class ObjectFunctionFlowExtractor {
 
         private JavaParser parser() { return parser; }
         private LinkedHashMap<Path, CompilationUnit> cache() { return cache; }
+        private boolean trySymbolResolution() {
+            return symbolResolutionBudget.getAndUpdate(
+                    remaining -> Math.max(0, remaining - 1)) > 0;
+        }
     }
 }
