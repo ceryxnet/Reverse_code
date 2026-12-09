@@ -1003,13 +1003,24 @@ Desktop non è necessario per questo avvio.
 Eseguire PowerShell dalla radice del progetto:
 
 ```powershell
+Copy-Item backend/.env.example backend/.env
+notepad backend/.env
+```
+
+Impostare in `backend/.env` l'URL JDBC, l'utente e la password del server
+PostgreSQL esistente:
+
+```dotenv
+POSTGRES_JDBC_URL=jdbc:postgresql://localhost:5432/legacy_discovery
+POSTGRES_USER=legacy
+POSTGRES_PASSWORD=password-applicazione
+```
+
+Poi avviare il launcher:
+
+```powershell
 .\start-reverse-code.ps1 `
   -SourceRepository "C:\legacy\repository" `
-  -PostgresHost "localhost" `
-  -PostgresPort 5432 `
-  -PostgresDatabase "legacy_discovery" `
-  -PostgresUser "legacy" `
-  -PostgresPassword "password-applicazione" `
   -Neo4jPassword "password-neo4j"
 ```
 
@@ -1026,16 +1037,13 @@ Il launcher:
 
 Sono necessari `winget`, App Installer e i permessi richiesti dagli installer
 dei pacchetti Java, Node.js e Neo4j. Per collegarsi a un server remoto o
-modificare database e credenziali:
+modificare database e credenziali, aggiornare `POSTGRES_JDBC_URL`,
+`POSTGRES_USER` e `POSTGRES_PASSWORD` in `backend/.env`, ad esempio:
 
-```powershell
-.\start-reverse-code.ps1 `
-  -SourceRepository "C:\legacy\repository" `
-  -PostgresHost "db.example.local" `
-  -PostgresPort 5432 `
-  -PostgresDatabase "legacy_discovery" `
-  -PostgresUser "legacy" `
-  -PostgresPassword "password-applicazione"
+```dotenv
+POSTGRES_JDBC_URL=jdbc:postgresql://db.example.local:5432/legacy_discovery
+POSTGRES_USER=legacy
+POSTGRES_PASSWORD=password-applicazione
 ```
 
 Neo4j conserva la password nel proprio database e `set-initial-password` viene

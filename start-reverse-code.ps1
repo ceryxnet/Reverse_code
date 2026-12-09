@@ -4,12 +4,6 @@ param(
     [string]$SourceRepository,
 
     [string]$AnalysisOutput = (Join-Path $PSScriptRoot "analysis-output"),
-    [string]$PostgresHost = "localhost",
-    [ValidateRange(1, 65535)]
-    [int]$PostgresPort = 5432,
-    [string]$PostgresDatabase = "legacy_discovery",
-    [string]$PostgresUser = "legacy",
-    [string]$PostgresPassword = "change-me",
     [string]$Neo4jPassword = "change-me",
     [string]$Neo4jVersion = "5.26.12"
 )
@@ -18,6 +12,75 @@ $ErrorActionPreference = "Stop"
 
 if ($env:OS -ne "Windows_NT") {
     throw "Questo script supporta Windows. Su Linux usare start-reverse-code.sh."
+}
+
+function Read-DotEnv {
+    param([string]$Path)
+
+    $values = @{}
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        if ($line -match '^\s*(?:#.*)?$') {
+            continue
+        }
+        if ($line -notmatch '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') {
+            throw "Riga non valida nel file di configurazione $Path`: $line"
+        }
+
+        $key = $Matches[1]
+        $value = $Matches[2]
+        if ($value.Length -ge 2 -and
+            (($value.StartsWith('"') -and $value.EndsWith('"')) -or
+             ($value.StartsWith("'") -and $value.EndsWith("'")))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        $values[$key] = $value
+    }
+    return $values
+}
+
+function Get-PostgresConfiguration {
+    param([hashtable]$Values)
+
+    if ($Values.ContainsKey("POSTGRES_JDBC_URL") -and $Values["POSTGRES_JDBC_URL"]) {
+        $jdbcUrl = $Values["POSTGRES_JDBC_URL"]
+        $jdbcMatch = [regex]::Match(
+            $jdbcUrl,
+            '^jdbc:postgresql://(?<host>\[[^\]]+\]|[^/:?#]+)(?::(?<port>\d+))?/(?<database>[^?/#]+)(?:\?.*)?$'
+        )
+        if (-not $jdbcMatch.Success) {
+            throw "POSTGRES_JDBC_URL in backend/.env deve includere host e nome database in formato jdbc:postgresql://host:porta/database."
+        }
+        $hostName = $jdbcMatch.Groups["host"].Value -replace '^\[|\]$'
+        $port = if ($jdbcMatch.Groups["port"].Success) { [int]$jdbcMatch.Groups["port"].Value } else { 5432 }
+        if ($port -lt 1 -or $port -gt 65535) {
+            throw "La porta specificata in POSTGRES_JDBC_URL deve essere compresa tra 1 e 65535."
+        }
+        $database = [uri]::UnescapeDataString($jdbcMatch.Groups["database"].Value)
+    }
+    else {
+        $hostName = if ($Values["POSTGRES_HOST"]) { $Values["POSTGRES_HOST"] } else { "localhost" }
+        $portText = if ($Values["POSTGRES_PORT"]) { $Values["POSTGRES_PORT"] } else { "5432" }
+        if ($portText -notmatch '^\d+$' -or [int]$portText -lt 1 -or [int]$portText -gt 65535) {
+            throw "POSTGRES_PORT in backend/.env deve essere compreso tra 1 e 65535."
+        }
+        $port = [int]$portText
+        $database = if ($Values["POSTGRES_DB"]) { $Values["POSTGRES_DB"] } else { "legacy_discovery" }
+        $jdbcUrl = "jdbc:postgresql://${hostName}:$port/$database"
+    }
+
+    $user = if ($Values["POSTGRES_USER"]) { $Values["POSTGRES_USER"] } else { "legacy" }
+    $password = $Values["POSTGRES_PASSWORD"]
+    if (-not $password) {
+        throw "POSTGRES_PASSWORD non è impostata in backend/.env."
+    }
+    return @{
+        Host = $hostName
+        Port = $port
+        Database = $database
+        User = $user
+        Password = $password
+        JdbcUrl = $jdbcUrl
+    }
 }
 
 function Add-MachinePath {
@@ -93,6 +156,13 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw "winget è richiesto per l'installazione automatica. Installare App Installer da Microsoft Store."
 }
 
+$backendRoot = Join-Path $PSScriptRoot "backend"
+$backendEnvPath = Join-Path $backendRoot ".env"
+if (-not (Test-Path -LiteralPath $backendEnvPath)) {
+    throw "File backend/.env non trovato. Copiare backend/.env.example in backend/.env e configurare le credenziali PostgreSQL."
+}
+$postgres = Get-PostgresConfiguration (Read-DotEnv $backendEnvPath)
+
 Assert-Command "java" "EclipseAdoptium.Temurin.25.JDK"
 Assert-Command "node" "OpenJS.NodeJS.LTS"
 Assert-SupportedNodeVersion
@@ -130,9 +200,9 @@ if (-not (Test-Path $neo4jHome)) {
     }
 }
 
-$env:POSTGRES_JDBC_URL = "jdbc:postgresql://${PostgresHost}:$PostgresPort/$PostgresDatabase"
-$env:POSTGRES_USER = $PostgresUser
-$env:POSTGRES_PASSWORD = $PostgresPassword
+$env:POSTGRES_JDBC_URL = $postgres.JdbcUrl
+$env:POSTGRES_USER = $postgres.User
+$env:POSTGRES_PASSWORD = $postgres.Password
 $env:NEO4J_URI = "bolt://localhost:7687"
 $env:NEO4J_USERNAME = "neo4j"
 $env:NEO4J_PASSWORD = $Neo4jPassword
@@ -155,19 +225,19 @@ if (-not $psqlPath) {
 
 $previousPostgresPassword = $env:PGPASSWORD
 try {
-    $env:PGPASSWORD = $PostgresPassword
-    Write-Host "Verifica connessione a PostgreSQL $PostgresHost`:$PostgresPort/$PostgresDatabase..."
-    & $psqlPath -X -w -h $PostgresHost -p $PostgresPort -U $PostgresUser -d $PostgresDatabase -v "ON_ERROR_STOP=1" -c "SELECT 1" *> $null
+    $env:PGPASSWORD = $postgres.Password
+    Write-Host "Verifica connessione a PostgreSQL $($postgres.Host):$($postgres.Port)/$($postgres.Database)..."
+    & $psqlPath -X -w -h $postgres.Host -p $postgres.Port -U $postgres.User -d $postgres.Database -v "ON_ERROR_STOP=1" -c "SELECT 1" *> $null
     if ($LASTEXITCODE -ne 0) {
         throw "Connessione a PostgreSQL non riuscita. Verificare host, porta, database, credenziali e che il server sia raggiungibile."
     }
 
-    $vectorExtension = & $psqlPath -X -w -h $PostgresHost -p $PostgresPort -U $PostgresUser -d $PostgresDatabase -v "ON_ERROR_STOP=1" -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'"
+    $vectorExtension = & $psqlPath -X -w -h $postgres.Host -p $postgres.Port -U $postgres.User -d $postgres.Database -v "ON_ERROR_STOP=1" -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'"
     if ($LASTEXITCODE -ne 0) {
-        throw "Impossibile verificare pgvector nel database $PostgresDatabase."
+        throw "Impossibile verificare pgvector nel database $($postgres.Database)."
     }
     if ($null -eq $vectorExtension -or $vectorExtension.ToString().Trim() -ne "1") {
-        throw "pgvector non è abilitato nel database $PostgresDatabase. Installare pgvector sul server e creare l'estensione con: CREATE EXTENSION vector;"
+        throw "pgvector non è abilitato nel database $($postgres.Database). Installare pgvector sul server e creare l'estensione con: CREATE EXTENSION vector;"
     }
 }
 finally {
@@ -179,7 +249,6 @@ finally {
     }
 }
 
-$backendRoot = Join-Path $PSScriptRoot "backend"
 $backendJarPath = Join-Path $backendRoot "discovery-api\target\discovery-api-*.jar"
 $backendJar = Get-ChildItem $backendJarPath -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike "*original*" } |

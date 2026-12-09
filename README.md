@@ -32,8 +32,8 @@ cp .env.example .env
 The Linux launcher installs/configures PostgreSQL and pgvector locally. On
 Windows, the PowerShell launcher connects to an existing PostgreSQL server
 (local or remote) with pgvector and starts the backend, frontend and Neo4j
-locally. Configure its host, port, database and credentials with the launcher
-parameters.
+locally. Configure the connection in `backend/.env`, copying
+`backend/.env.example` as a starting point.
 To start the Linux containers after the local database is already configured:
 
 ```bash
