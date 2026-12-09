@@ -48,7 +48,8 @@ public class SemanticExtractionJobService {
                 SemanticExtractionSummary summary = new SemanticTriageAndCache(
                         SemanticExtractionConfig.defaults(aiNodeUrl, provider, modelName))
                         .extract(repository, outputDirectory, scope,
-                                job.cancelRequested, job.processed::set);
+                                job.cancelRequested, job.total::set,
+                                job.processed::set);
                 if (job.cancelRequested.get()) {
                     job.state.set(JobState.CANCELLED);
                 } else {
@@ -108,6 +109,7 @@ public class SemanticExtractionJobService {
                 new AtomicReference<>(JobState.QUEUED);
         private final AtomicBoolean cancelRequested = new AtomicBoolean();
         private final AtomicLong processed = new AtomicLong();
+        private final AtomicLong total = new AtomicLong();
         private final AtomicReference<String> startedAt = new AtomicReference<>();
         private final AtomicReference<String> finishedAt = new AtomicReference<>();
         private final AtomicReference<String> error = new AtomicReference<>();
@@ -132,6 +134,11 @@ public class SemanticExtractionJobService {
             result.put("id", id);
             result.put("state", state.get().name());
             result.put("processed", processed.get());
+            result.put("total", total.get());
+            long totalValue = total.get();
+            result.put("progressPercent", totalValue <= 0
+                    ? 0
+                    : Math.min(100, (processed.get() * 100) / totalValue));
             result.put("cancelRequested", cancelRequested.get());
             result.put("startedAt", startedAt.get());
             result.put("finishedAt", finishedAt.get());

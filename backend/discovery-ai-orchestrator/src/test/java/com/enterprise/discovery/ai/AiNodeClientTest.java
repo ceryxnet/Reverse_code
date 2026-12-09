@@ -46,6 +46,8 @@ class AiNodeClientTest {
         assertEquals(first, second);
         assertTrue(first.contains("credit limit"));
         verify(1, postRequestedFor(urlEqualTo("/v1/chat/completions")));
+        verify(postRequestedFor(urlEqualTo("/v1/chat/completions"))
+                .withRequestBody(containing("exclusively in English")));
     }
 
     @Test

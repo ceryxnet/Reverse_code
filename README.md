@@ -24,7 +24,9 @@ Recommended embedding model: `bge-m3`.
 
 ```bash
 cp .env.example .env
-./start-reverse-code.sh /percorso/assoluto/repository-legacy
+./start-reverse-code.sh \
+  /percorso/assoluto/repository-legacy \
+  /percorso/assoluto/analysis-output
 ```
 
 The Linux launcher installs/configures PostgreSQL and pgvector locally. On

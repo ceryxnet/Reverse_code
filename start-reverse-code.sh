@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_REPOSITORY="${1:-${SOURCE_REPOSITORY:-}}"
-ANALYSIS_OUTPUT="${ANALYSIS_OUTPUT:-"$ROOT_DIR/analysis-output"}"
+OUTPUT_REPOSITORY="${2:-${OUTPUT_REPOSITORY:-${ANALYSIS_OUTPUT:-"$ROOT_DIR/analysis-output"}}}"
+# Backward-compatible alias used by older local configurations.
+ANALYSIS_OUTPUT="$OUTPUT_REPOSITORY"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
     echo "Questo script supporta Linux. Su Windows usare start-reverse-code.ps1." >&2
@@ -296,26 +298,28 @@ else
 fi
 
 if [[ -z "$SOURCE_REPOSITORY" ]]; then
-    echo "Uso: ./start-reverse-code.sh /percorso/assoluto/repository-da-analizzare" >&2
-    echo "In alternativa impostare SOURCE_REPOSITORY." >&2
+    echo "Uso: ./start-reverse-code.sh SOURCE_REPOSITORY [OUTPUT_REPOSITORY]" >&2
+    echo "In alternativa impostare SOURCE_REPOSITORY e, opzionalmente, OUTPUT_REPOSITORY." >&2
     exit 1
 fi
 
 SOURCE_REPOSITORY="$(cd "$SOURCE_REPOSITORY" && pwd)"
-mkdir -p "$ANALYSIS_OUTPUT"
-ANALYSIS_OUTPUT="$(cd "$ANALYSIS_OUTPUT" && pwd)"
+mkdir -p "$OUTPUT_REPOSITORY"
+OUTPUT_REPOSITORY="$(cd "$OUTPUT_REPOSITORY" && pwd)"
+ANALYSIS_OUTPUT="$OUTPUT_REPOSITORY"
 
 if [[ ! -f "$ROOT_DIR/.env" ]]; then
     cp "$ROOT_DIR/.env.example" "$ROOT_DIR/.env"
 fi
 
-export SOURCE_REPOSITORY ANALYSIS_OUTPUT
+export SOURCE_REPOSITORY OUTPUT_REPOSITORY ANALYSIS_OUTPUT
 cd "$ROOT_DIR"
 
 run_compose() {
     if [[ "${COMPOSE[0]}" == "sudo" ]]; then
         sudo env \
             "SOURCE_REPOSITORY=$SOURCE_REPOSITORY" \
+            "OUTPUT_REPOSITORY=$OUTPUT_REPOSITORY" \
             "ANALYSIS_OUTPUT=$ANALYSIS_OUTPUT" \
             "${COMPOSE[@]:1}" "$@"
     else
@@ -344,7 +348,7 @@ for _ in {1..60}; do
         echo "  Backend:  http://localhost:8081"
         echo "  Neo4j:    http://localhost:7474"
         echo "  Sorgenti: $SOURCE_REPOSITORY -> /input/legacy-app"
-        echo "  Output:   $ANALYSIS_OUTPUT"
+        echo "  Output:   $OUTPUT_REPOSITORY -> /app/rag-output"
         exit 0
     fi
     sleep 3

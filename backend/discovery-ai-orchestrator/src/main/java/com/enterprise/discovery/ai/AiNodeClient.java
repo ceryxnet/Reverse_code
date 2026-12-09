@@ -19,6 +19,11 @@ import java.util.Map;
 
 public final class AiNodeClient {
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String ENGLISH_SYSTEM_CONTRACT =
+            "All Node 2 analysis input and output must be in English. "
+                    + "If source evidence contains another language, quote identifiers "
+                    + "and evidence faithfully but explain them entirely in English. "
+                    + "Return the response exclusively in English. ";
 
     private final String baseUrl;
     private final String modelName;
@@ -57,13 +62,16 @@ public final class AiNodeClient {
     }
 
     public String complete(String systemPrompt, String userPrompt) throws Exception {
-        String promptKey = AiPromptKey.sha256(modelName, systemPrompt, userPrompt);
+        String englishSystemPrompt = ENGLISH_SYSTEM_CONTRACT
+                + (systemPrompt == null ? "" : systemPrompt);
+        String promptKey = AiPromptKey.sha256(
+                modelName, englishSystemPrompt, userPrompt);
         String cached = findCache(promptKey);
         if (cached != null) return cached;
 
         java.util.concurrent.Callable<String> call = CircuitBreaker.decorateCallable(
                 circuitBreaker, () -> retry.executeCallable(
-                        () -> sendChat(systemPrompt, userPrompt)));
+                        () -> sendChat(englishSystemPrompt, userPrompt)));
         String response = call.call();
         storeCache(promptKey, response);
         return response;
