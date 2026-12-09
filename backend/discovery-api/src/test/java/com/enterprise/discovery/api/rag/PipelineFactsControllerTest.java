@@ -34,6 +34,19 @@ class PipelineFactsControllerTest {
         assertStats(controller.stats(), 1, Map.of("WEB", 1L));
     }
 
+    @Test
+    void statisticsCanBeLimitedToOneRepository() throws Exception {
+        Path alpha = Files.createDirectories(directory.resolve("alpha_DISCOVER"));
+        Path beta = Files.createDirectories(directory.resolve("beta_DISCOVER"));
+        Files.writeString(alpha.resolve("facts.jsonl"), "{\"kind\":\"JAVA\"}\n");
+        Files.writeString(beta.resolve("facts.jsonl"), "{\"kind\":\"DB2\"}\n");
+        PipelineFactsController controller =
+                new PipelineFactsController(directory.toString());
+
+        assertStats(controller.stats("alpha"), 1, Map.of("JAVA", 1L));
+        assertStats(controller.stats("beta"), 1, Map.of("DB2", 1L));
+    }
+
     private static void assertStats(Map<String, Object> stats, int files, Map<String, Long> counts) {
         assertEquals(files, stats.get("jsonlFiles"));
         assertEquals(counts, stats.get("facts"));

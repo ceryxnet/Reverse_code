@@ -11,6 +11,10 @@ class Fase4GraphEngineTest {
         assertTrue(Neo4jConstraintCatalog.constraints().size() >= 19);
         assertTrue(Neo4jConstraintCatalog.allowedLabel("DB2Table"));
         assertTrue(Neo4jConstraintCatalog.allowedRelationship("PART_OF_FLOW"));
+        assertTrue(Neo4jConstraintCatalog.allowedRelationship("RESOLVES_FUNCTION"));
+        assertTrue(Neo4jConstraintCatalog.constraints().stream()
+                .allMatch(constraint -> constraint.contains(
+                        "(n.repository, n.key)")));
 
         var catalog = CypherAnalyticsCatalog.queries();
         assertTrue(catalog.get("impact-table-to-jsp").contains("DB2Table"));

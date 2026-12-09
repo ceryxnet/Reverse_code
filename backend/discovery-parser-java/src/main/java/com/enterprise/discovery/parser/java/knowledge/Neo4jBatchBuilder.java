@@ -67,6 +67,8 @@ public final class Neo4jBatchBuilder {
             case "SPRING_BEAN" -> addSpringBean(fact, nodes, relationships);
             case "DB2_QUERY" -> addDb2Query(fact, nodes, relationships);
             case "E2E_FLOW" -> addE2eFlow(fact, nodes, relationships);
+            case "OBJECT_FUNCTION_FLOW" -> addObjectFunctionFlow(
+                    fact, nodes, relationships);
             case "CALL_EDGE" -> addCallEdge(fact, nodes, relationships);
             case "BUSINESS_CONCEPT" -> addBusinessConcept(fact, nodes, relationships);
             default -> {
@@ -258,6 +260,8 @@ public final class Neo4jBatchBuilder {
                 "action", field(fact, "strutsAction"),
                 "physicalObject", field(fact, "physicalObject")));
         String action = field(fact, "strutsAction");
+        String entryImplementation = field(fact, "actionType");
+        String entryClassId = "";
         if (!action.isBlank()) {
             String actionId = "action:" + normalizeActionPath(action);
             String presentationType = field(fact, "presentationType");
@@ -270,13 +274,26 @@ public final class Neo4jBatchBuilder {
                             "actionType", field(fact, "actionType")));
             relationships.add(new GraphRelationshipArtifact(
                     entryId, flowNode, "TRIGGERS_FLOW", Map.of()));
+            if (!entryImplementation.isBlank()) {
+                entryClassId = "class:" + entryImplementation;
+                putNode(nodes, entryClassId, "Class", Map.of(
+                        "key", entryImplementation,
+                        "package", packageName(entryImplementation)));
+                relationships.add(new GraphRelationshipArtifact(
+                        entryId, entryClassId, "IMPLEMENTED_BY", Map.of()));
+            }
         }
+
         String ejb = field(fact, "ejbBean");
         if (!ejb.isBlank()) {
             String ejbId = "ejb:" + ejb;
             putNode(nodes, ejbId, "EjbBean", Map.of("key", ejb));
             relationships.add(new GraphRelationshipArtifact(
                     flowNode, ejbId, "INVOKES_EJB", Map.of()));
+            if (!entryClassId.isBlank()) {
+                relationships.add(new GraphRelationshipArtifact(
+                        entryClassId, ejbId, "INVOKES_EJB", Map.of()));
+            }
         }
         String spring = field(fact, "springBean");
         if (!spring.isBlank()) {
@@ -284,6 +301,10 @@ public final class Neo4jBatchBuilder {
             putNode(nodes, springId, "SpringBean", Map.of("key", spring));
             relationships.add(new GraphRelationshipArtifact(
                     flowNode, springId, "INVOKES_SPRING", Map.of()));
+            if (!entryClassId.isBlank()) {
+                relationships.add(new GraphRelationshipArtifact(
+                        entryClassId, springId, "INVOKES_SPRING", Map.of()));
+            }
         }
         String daoMethod = field(fact, "daoMethod");
         if (!daoMethod.isBlank()) {
@@ -293,6 +314,13 @@ public final class Neo4jBatchBuilder {
             putNode(nodes, methodId, "Method", Map.of("key", methodKey));
             relationships.add(new GraphRelationshipArtifact(
                     flowNode, methodId, "EXECUTES_METHOD", Map.of()));
+            String previousServiceId = !ejb.isBlank() ? "ejb:" + ejb
+                    : !spring.isBlank() ? "spring:" + spring : entryClassId;
+            if (!previousServiceId.isBlank()) {
+                relationships.add(new GraphRelationshipArtifact(
+                        previousServiceId, methodId, "EXECUTES_METHOD",
+                        Map.of("flowId", flowId)));
+            }
             if (!physical.isBlank()) {
                 relationships.add(new GraphRelationshipArtifact(
                         methodId, "db2:" + physical, "ACCESSES_DB2",
@@ -305,6 +333,53 @@ public final class Neo4jBatchBuilder {
             relationships.add(new GraphRelationshipArtifact(flowNode, db,
                     "PART_OF_FLOW", Map.of("operation", field(fact, "operation"))));
         }
+    }
+
+    private void addObjectFunctionFlow(
+            String fact, Map<String, GraphNodeArtifact> nodes,
+            List<GraphRelationshipArtifact> relationships) {
+        String entryType = field(fact, "entryType");
+        String entryName = field(fact, "entryName");
+        String entryClass = field(fact, "entryClass");
+        String declaringType = field(fact, "declaringType");
+        String declaringMethod = field(fact, "declaringMethod");
+        String objectFunction = field(fact, "objectFunction");
+        if (entryName.isBlank() || objectFunction.isBlank()) return;
+
+        boolean servlet = "SERVLET".equalsIgnoreCase(entryType);
+        String entryId = (servlet ? "servlet:" : "action:")
+                + (servlet ? entryName : normalizeActionPath(entryName));
+        putNode(nodes, entryId, servlet ? "Servlet" : "StrutsAction",
+                Map.of("key", servlet ? entryName : normalizeActionPath(entryName)));
+
+        String implementation = entryClass.isBlank() ? declaringType : entryClass;
+        String previousId = entryId;
+        if (!implementation.isBlank()) {
+            String classId = "class:" + implementation;
+            putNode(nodes, classId, "Class", Map.of(
+                    "key", implementation, "package", packageName(implementation)));
+            relationships.add(new GraphRelationshipArtifact(
+                    entryId, classId, "IMPLEMENTED_BY", Map.of()));
+            previousId = classId;
+        }
+        if (!declaringType.isBlank() && !declaringMethod.isBlank()) {
+            String methodId = "method:" + declaringType + "." + declaringMethod;
+            putNode(nodes, methodId, "Method", Map.of(
+                    "key", declaringType + "." + declaringMethod,
+                    "sourceFile", field(fact, "sourceFile")));
+            relationships.add(new GraphRelationshipArtifact(
+                    previousId, methodId, "EXECUTES_METHOD", Map.of()));
+            previousId = methodId;
+        }
+        String functionId = "object-function:" + objectFunction;
+        putNode(nodes, functionId, "ObjectFunction", Map.of(
+                "key", objectFunction,
+                "objectName", field(fact, "objectName"),
+                "functionCode", field(fact, "functionCode"),
+                "resolutionKind", field(fact, "resolutionKind")));
+        relationships.add(new GraphRelationshipArtifact(
+                previousId, functionId, "RESOLVES_FUNCTION", Map.of(
+                        "resolutionKey", field(fact, "resolutionKey"))));
     }
 
     private void addCallEdge(String fact, Map<String, GraphNodeArtifact> nodes,

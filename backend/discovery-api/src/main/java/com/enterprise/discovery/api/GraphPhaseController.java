@@ -37,31 +37,35 @@ public class GraphPhaseController {
     }
 
     @GetMapping("/summary")
-    public Map<String, Object> summary() {
-        return graphQueryService.summary();
+    public Map<String, Object> summary(@RequestParam String repository) {
+        return graphQueryService.summary(repository);
     }
 
     @GetMapping("/explore")
     public Map<String, Object> explore(
             @RequestParam(defaultValue = "") String q,
+            @RequestParam String repository,
             @RequestParam(defaultValue = "") String label,
+            @RequestParam(defaultValue = "0") int offset,
             @RequestParam(defaultValue = "30") int limit) {
-        return graphQueryService.explore(q, label, limit);
+        return graphQueryService.explore(repository, q, label, offset, limit);
     }
 
     @GetMapping("/neighborhood")
     public Map<String, Object> neighborhood(
             @RequestParam String key,
+            @RequestParam String repository,
             @RequestParam(defaultValue = "60") int limit) {
-        return graphQueryService.neighborhood(key, limit);
+        return graphQueryService.neighborhood(repository, key, limit);
     }
 
     @GetMapping("/path")
     public Map<String, Object> path(
             @RequestParam String from,
             @RequestParam String to,
+            @RequestParam String repository,
             @RequestParam(defaultValue = "8") int maxDepth) {
-        return graphQueryService.shortestPath(from, to, maxDepth);
+        return graphQueryService.shortestPath(repository, from, to, maxDepth);
     }
 
     @PostMapping("/load")

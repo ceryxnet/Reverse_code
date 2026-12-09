@@ -426,6 +426,17 @@ public class PipelineController {
                 .domains(Path.of(repository));
     }
 
+    @GetMapping("/semantic-sources")
+    public List<com.enterprise.discovery.parser.java.semantic.SemanticJavaSourceSummary>
+            semanticSources(
+                    @RequestParam String repository,
+                    @RequestParam(defaultValue = "") String domain,
+                    @RequestParam(defaultValue = "") String module) throws IOException {
+        return new SemanticTriageAndCache(
+                SemanticExtractionConfig.defaults("http://127.0.0.1"))
+                .javaSources(Path.of(repository), domain, module);
+    }
+
     @GetMapping("/semantic-candidates")
     public List<SemanticCandidateSummary> semanticCandidates(
             @RequestParam String repository,

@@ -29,6 +29,8 @@ button, input { font: inherit; }
 .topbar { height: 88px; border-bottom: 1px solid #18364a; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; background: rgba(7, 17, 31, .65); }
 .topbar h1 { margin: 3px 0 0; font-size: 22px; }
 .topbar-info { display: flex; align-items: center; gap: 12px; }
+.global-repository-select { max-width: 220px; border: 1px solid #1d4659; background: #0d2232; color: #dceaf0; border-radius: 999px; padding: 8px 12px; }
+.global-language-select { border: 1px solid #1d4659; background: #0d2232; color: #dceaf0; border-radius: 999px; padding: 8px 12px; }
 .app-version { color: #99b0bc; font-size: 12px; white-space: nowrap; }
 .eyebrow { margin: 0; color: #679aab; font-size: 10px; letter-spacing: .16em; font-weight: 800; }
 .status { border: 1px solid #1b4658; border-radius: 999px; padding: 8px 12px; color: #99b0bc; font-size: 12px; }
@@ -101,6 +103,10 @@ td { color: #bed0d8; }
 .knowledge-toolbar select, .knowledge-toolbar button { border: 1px solid #1d4659; border-radius: 7px; background: #0d2a3a; color: #dceaf0; padding: 9px 10px; }
 .knowledge-toolbar button { background: #20c4d8; color: #06101c; border-color: #20c4d8; font-weight: 800; cursor: pointer; }
 .knowledge-stats { display: flex; gap: 18px; color: #7894a3; font-size: 11px; margin-top: 12px; }
+.graph-flow-navigation { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #18364a; }
+.graph-flow-navigation strong { color: #dceaf0; font-size: 12px; text-align: center; }
+.graph-flow-navigation button { background: #0d2a3a; color: #9edfe8; border-color: #226078; }
+.graph-flow-navigation button:disabled { opacity: .45; cursor: default; }
 .knowledge-layers { display: grid; grid-template-columns: repeat(4, minmax(130px, 1fr)); gap: 8px; margin-top: 14px; }
 .knowledge-layers button { border: 1px solid #18364a; border-radius: 8px; background: #091725; color: #9eb2bd; padding: 10px 12px; text-align: left; cursor: pointer; }
 .knowledge-layers button.active { border-color: #20c4d8; background: #123149; color: #eaf7fb; box-shadow: inset 0 -3px #20c4d8; }
@@ -202,6 +208,8 @@ td { color: #bed0d8; }
 .runner-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .run-button.ai-button { background: #bba4ff; color: #151025; }
 .semantic-job-control { border: 1px solid #66538d; border-radius: 9px; background: #171326; padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.semantic-job-progress { width: 220px; max-width: 100%; height: 6px; margin-top: 8px; overflow: hidden; border-radius: 999px; background: #291f42; }
+.semantic-job-progress span { display: block; height: 100%; min-width: 0; border-radius: inherit; background: linear-gradient(90deg, #8f72d8, #bba4ff); transition: width .25s ease; }
 .semantic-job-control strong, .semantic-job-control span, .semantic-job-control small { display: block; }
 .semantic-job-control strong { color: #d9c9ff; font-size: 12px; }
 .semantic-job-control span { color: #b5a7cf; font-size: 11px; margin-top: 3px; }
@@ -246,7 +254,13 @@ td { color: #bed0d8; }
 .semantic-citations { display: grid; gap: 7px; padding: 16px 18px; border-bottom: 1px solid #18364a; }
 .semantic-citations strong { color: #dceaf0; font-size: 12px; }
 .semantic-citations small { color: #7894a3; font-family: ui-monospace, monospace; font-size: 10px; overflow-wrap: anywhere; }
-.semantic-response { flex: 1; margin: 0; padding: 18px; color: #c9dbe3; font: 12px/1.65 ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow: auto; max-height: 720px; }
+.semantic-response { flex: 1; padding: 8px 18px 18px; color: #c9dbe3; font: 12px/1.65 ui-sans-serif, system-ui, sans-serif; overflow: auto; max-height: 720px; }
+.semantic-response-section { border-top: 1px solid #18364a; padding: 14px 0 4px; }
+.semantic-response-section:first-child { border-top: 0; }
+.semantic-response-section h3 { margin: 0 0 8px; color: #dceaf0; font-size: 13px; }
+.semantic-response-section ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.semantic-response-section li { overflow-wrap: anywhere; padding-left: 2px; }
+.semantic-response-section li::marker { color: #20c4d8; }
 
 .modernization-view, .documentation-view { padding: 24px 32px; display: grid; gap: 18px; }
 .modernization-view .panel, .documentation-view .panel { margin: 0; }
@@ -318,6 +332,7 @@ td { color: #bed0d8; }
 @media (max-width: 600px) {
   .topbar { height: auto; min-height: 88px; padding: 16px; flex-wrap: wrap; gap: 12px; }
   .topbar-info { flex-wrap: wrap; }
+  .global-repository-select { max-width: 100%; }
   .semantic-filter-grid { grid-template-columns: 1fr; }
   .flow-filters { grid-template-columns: 1fr; }
   .semantic-overview { flex-wrap: wrap; }

@@ -24,22 +24,24 @@ public class RagController {
     @PostMapping(value = "/query", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     public RagResponse query(@RequestBody RagQuery request) throws IOException {
-        return ragService.query(request.query(), request.limit(), request.offset());
+        return ragService.query(
+                request.query(), request.repository(), request.limit(), request.offset());
     }
 
     @GetMapping(value = "/query", produces = MediaType.APPLICATION_JSON_VALUE)
     public RagResponse queryGet(@RequestParam("q") String query,
+                                @RequestParam(defaultValue = "") String repository,
                                 @RequestParam(defaultValue = "5") int limit,
                                 @RequestParam(defaultValue = "0") int offset)
             throws IOException {
-        return ragService.query(query, limit, offset);
+        return ragService.query(query, repository, limit, offset);
     }
 
     @PostMapping(value = "/chat", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     public RagResponse chat(@RequestBody RagQuery request) throws IOException {
         RagResponse evidence = ragService.query(
-                request.query(), request.limit(), request.offset());
+                request.query(), request.repository(), request.limit(), request.offset());
         String answer = evidence.answer()
                 + (evidence.citations().isEmpty()
                 ? "" : "\nSources: " + evidence.citations().stream()
@@ -60,7 +62,7 @@ public class RagController {
     public SseEmitter chatStream(@RequestBody RagQuery request) throws IOException {
         SseEmitter emitter = new SseEmitter(300_000L);
         RagResponse evidence = ragService.query(
-                request.query(), request.limit(), request.offset());
+                request.query(), request.repository(), request.limit(), request.offset());
         try {
             emitter.send(SseEmitter.event().name("answer").data(evidence.answer()));
             emitter.send(SseEmitter.event().name("citations")

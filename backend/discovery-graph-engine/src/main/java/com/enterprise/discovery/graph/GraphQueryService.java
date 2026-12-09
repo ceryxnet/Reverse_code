@@ -18,7 +18,7 @@ public final class GraphQueryService implements DisposableBean {
     private static final Set<String> LABELS = Set.of(
             "Package", "Class", "Method", "Screen", "StrutsAction",
             "EjbBean", "SpringBean", "DB2Table", "SourceEvidence",
-            "EndToEndFlow", "BusinessRule", "BusinessProcess");
+            "EndToEndFlow", "ObjectFunction", "BusinessRule", "BusinessProcess");
 
     private final Driver driver;
 
@@ -29,21 +29,21 @@ public final class GraphQueryService implements DisposableBean {
         this.driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password));
     }
 
-    public Map<String, Object> summary() {
+    public Map<String, Object> summary(String repository) {
         try (var session = driver.session()) {
             return session.executeRead(tx -> {
                 List<Map<String, Object>> labels = tx.run("""
-                        MATCH (n)
+                        MATCH (n {repository: $repository})
                         RETURN labels(n)[0] AS label, count(*) AS count
                         ORDER BY count DESC
-                        """).list(row -> Map.of(
+                        """, Map.of("repository", repository)).list(row -> Map.of(
                         "label", row.get("label").asString(),
                         "count", row.get("count").asLong()));
                 List<Map<String, Object>> relationships = tx.run("""
-                        MATCH ()-[r]->()
+                        MATCH ()-[r {repository: $repository}]->()
                         RETURN type(r) AS type, count(*) AS count
                         ORDER BY count DESC
-                        """).list(row -> Map.of(
+                        """, Map.of("repository", repository)).list(row -> Map.of(
                         "type", row.get("type").asString(),
                         "count", row.get("count").asLong()));
                 long nodes = labels.stream()
@@ -60,20 +60,24 @@ public final class GraphQueryService implements DisposableBean {
         }
     }
 
-    public Map<String, Object> explore(String query, String label, int limit) {
+    public Map<String, Object> explore(
+            String repository, String query, String label, int offset, int limit) {
         String safeLabel = LABELS.contains(label) ? ":" + label : "";
         int boundedLimit = Math.max(1, Math.min(limit, 30));
         Map<String, Object> parameters = Map.of(
                 "query", query == null ? "" : query.trim().toLowerCase(),
+                "repository", repository,
+                "offset", Math.max(0, offset),
                 "limit", boundedLimit);
         String cypher = """
-                MATCH (n%s)
+                MATCH (n%s {repository: $repository})
                 WHERE $query = ''
                    OR toLower(coalesce(n.key, '')) CONTAINS $query
                    OR toLower(coalesce(n.actionType, '')) CONTAINS $query
                    OR toLower(coalesce(n.sourceFile, '')) CONTAINS $query
                 WITH n, size([(n)--()|1]) AS degree
                 ORDER BY degree DESC, n.key
+                SKIP $offset
                 LIMIT $limit
                 OPTIONAL MATCH (n)-[r]-(m)
                 WITH n, r, m
@@ -86,14 +90,76 @@ public final class GraphQueryService implements DisposableBean {
                 WITH n, collect({relationship:r, neighbor:m})[..8] AS connections
                 RETURN n, connections
                 """.formatted(safeLabel);
+        if ("EndToEndFlow".equals(label)) {
+            return flowExplore(repository, query, offset, boundedLimit);
+        }
         return executeGraphQuery(cypher, parameters);
     }
 
-    public Map<String, Object> neighborhood(String key, int limit) {
+    private Map<String, Object> flowExplore(
+            String repository, String query, int offset, int limit) {
+        String normalizedQuery = query == null ? "" : query.trim().toLowerCase();
+        long total;
+        try (var session = driver.session()) {
+            total = session.executeRead(tx -> tx.run("""
+                    MATCH (entry {repository: $repository})
+                    WHERE (entry:StrutsAction OR entry:Servlet)
+                      AND ($query = ''
+                        OR toLower(coalesce(entry.key, '')) CONTAINS $query
+                        OR toLower(coalesce(entry.actionType, '')) CONTAINS $query)
+                    MATCH (entry)-[:IMPLEMENTED_BY|INVOKES_EJB|INVOKES_SPRING
+                        |EXECUTES_METHOD|CALLS|ACCESSES_DB2|READS_TABLE
+                        |WRITES_TABLE|RESOLVES_FUNCTION*1..8]->(leaf)
+                    WHERE leaf:DB2Table OR leaf:ObjectFunction
+                    RETURN count(DISTINCT entry) AS total
+                    """, Map.of("repository", repository, "query", normalizedQuery))
+                    .single().get("total").asLong());
+        }
+        Map<String, Object> result = new LinkedHashMap<>(executeGraphQuery("""
+        MATCH (entry {repository: $repository})
+        WHERE (entry:StrutsAction OR entry:Servlet)
+          AND ($query = ''
+            OR toLower(coalesce(entry.key, '')) CONTAINS $query
+            OR toLower(coalesce(entry.actionType, '')) CONTAINS $query)
+        MATCH (entry)-[:IMPLEMENTED_BY|INVOKES_EJB|INVOKES_SPRING
+            |EXECUTES_METHOD|CALLS|ACCESSES_DB2|READS_TABLE
+            |WRITES_TABLE|RESOLVES_FUNCTION*1..8]->(leaf)
+        WHERE leaf:DB2Table OR leaf:ObjectFunction
+        WITH DISTINCT entry
+        WITH entry
+        ORDER BY entry.key
+        SKIP $offset
+        LIMIT $limit
+        MATCH path = (entry)-[:IMPLEMENTED_BY|INVOKES_EJB|INVOKES_SPRING
+            |EXECUTES_METHOD|CALLS|ACCESSES_DB2|READS_TABLE
+            |WRITES_TABLE|RESOLVES_FUNCTION*1..8]->
+            (leaf)
+        WHERE leaf:DB2Table OR leaf:ObjectFunction
+        WITH collect(path)[..6] AS paths
+        UNWIND paths AS path
+        UNWIND relationships(path) AS relationship
+        WITH startNode(relationship) AS n, relationship,
+             endNode(relationship) AS neighbor
+        RETURN n,
+               collect(DISTINCT {relationship: relationship,
+                   neighbor: neighbor})[..12] AS connections
+        """, Map.of(
+                "repository", repository,
+                "query", normalizedQuery,
+                "offset", Math.max(0, offset),
+                "limit", limit)));
+        result.put("total", total);
+        result.put("offset", Math.max(0, offset));
+        result.put("limit", limit);
+        return result;
+    }
+
+    public Map<String, Object> neighborhood(
+            String repository, String key, int limit) {
         int boundedLimit = Math.max(1, Math.min(limit, 30));
         return executeGraphQuery("""
-                MATCH (n {key:$key})
-                OPTIONAL MATCH (n)-[r]-(m)
+                MATCH (n {repository: $repository, key: $key})
+                OPTIONAL MATCH (n)-[r]-(m {repository: $repository})
                 WITH n, r, m
                 ORDER BY CASE
                     WHEN m:Class OR m:Method OR m:SourceEvidence THEN 0
@@ -102,18 +168,23 @@ public final class GraphQueryService implements DisposableBean {
                     ELSE 3 END, type(r), m.key
                 LIMIT $limit
                 RETURN n, collect({relationship:r, neighbor:m}) AS connections
-                """, Map.of("key", key, "limit", boundedLimit));
+                """, Map.of("repository", repository,
+                        "key", key, "limit", boundedLimit));
     }
 
-    public Map<String, Object> shortestPath(String from, String to, int maxDepth) {
+    public Map<String, Object> shortestPath(
+            String repository, String from, String to, int maxDepth) {
         int depth = Math.max(1, Math.min(maxDepth, 12));
         try (var session = driver.session()) {
             return session.executeRead(tx -> {
                 var record = tx.run("""
-                        MATCH (a {key:$from}), (b {key:$to})
+                        MATCH (a {repository:$repository, key:$from}),
+                              (b {repository:$repository, key:$to})
                         MATCH path = shortestPath((a)-[*1..%d]-(b))
                         RETURN nodes(path) AS nodes, relationships(path) AS relationships
-                        """.formatted(depth), Map.of("from", from, "to", to))
+                        """.formatted(depth), Map.of(
+                                "repository", repository,
+                                "from", from, "to", to))
                         .stream().findFirst().orElse(null);
                 if (record == null) return Map.of(
                         "nodes", List.of(), "relationships", List.of());

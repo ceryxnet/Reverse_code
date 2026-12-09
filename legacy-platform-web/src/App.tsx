@@ -1,5 +1,10 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { version as appVersion } from '../package.json'
+import { formatSemanticResponse } from './semanticResponse'
+import {
+  translateDocument,
+  type Language
+} from './i18n'
 import {
   Background,
   Controls,
@@ -127,6 +132,9 @@ function TooltipLabel({ text, description }: {
 }
 
 function App() {
+  const [language, setLanguage] = useState<Language>(
+    () => sessionStorage.getItem('reverse-code.language') === 'en' ? 'en' : 'it'
+  )
   const [view, setView] = useState<View>('dashboard')
   const [visitedViews, setVisitedViews] = useState<Set<View>>(
     () => new Set(['dashboard'])
@@ -135,6 +143,82 @@ function App() {
   const [stats, setStats] = useState<PipelineStats | null>(null)
   const [error, setError] = useState('')
   const [statsError, setStatsError] = useState('')
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
+  const [selectedRepository, setSelectedRepository] = useState(
+    () => sessionStorage.getItem('reverse-code.selected-repository') ?? ''
+  )
+
+  const repositoryOption = repositories.find(
+    (item) => item.sourcePath === selectedRepository
+  )
+  const repositoryName = repositoryOption?.name ?? ''
+
+  useEffect(() => {
+    sessionStorage.setItem('reverse-code.language', language)
+    document.documentElement.lang = language
+    const root = document.querySelector('.app-shell')
+    if (!root) return
+    translateDocument(root, language)
+    let timer: number | undefined
+    const observer = new MutationObserver(() => {
+      if (timer) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        observer.disconnect()
+        translateDocument(root, language)
+        observer.observe(root, {
+          subtree: true,
+          childList: true
+        })
+      }, 75)
+    })
+    observer.observe(root, {
+      subtree: true,
+      childList: true
+    })
+    return () => {
+      if (timer) window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [language, view, visitedViews, repositories, selectedRepository])
+
+  useEffect(() => {
+    let disposed = false
+    const loadRepositories = () =>
+      getJson<{ repositories: RepositoryOption[] }>('/api/pipelines/repositories')
+      .then((result) => {
+        if (disposed) return
+        setRepositories(result.repositories)
+        setSelectedRepository((current) =>
+          result.repositories.some((item) => item.sourcePath === current)
+            ? current
+            : result.repositories[0]?.sourcePath ?? ''
+        )
+      })
+      .catch((caught: unknown) => {
+        if (!disposed) setError(
+          caught instanceof Error
+            ? caught.message
+            : 'Impossibile caricare i repository'
+        )
+      })
+    void loadRepositories()
+    const timer = window.setInterval(() => void loadRepositories(), 15_000)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (selectedRepository) {
+      sessionStorage.setItem(
+        'reverse-code.selected-repository',
+        selectedRepository
+      )
+    } else {
+      sessionStorage.removeItem('reverse-code.selected-repository')
+    }
+  }, [selectedRepository])
 
   function navigateTo(nextView: View) {
     setVisitedViews((current) => new Set(current).add(nextView))
@@ -147,18 +231,24 @@ function App() {
     setError('')
     setStatsError('')
     setStats(null)
-    getJson<Fact[]>('/api/pipeline/facts?limit=500').then((pipelineFacts) => {
+    const repositoryQuery = new URLSearchParams({
+      limit: '500',
+      repository: repositoryName
+    })
+    getJson<Fact[]>(`/api/pipeline/facts?${repositoryQuery}`).then((pipelineFacts) => {
       if (!disposed) setFacts(pipelineFacts)
     }).catch((caught: unknown) => {
       if (!disposed) setError(caught instanceof Error ? caught.message : 'Unable to load pipeline facts')
     })
-    getJson<PipelineStats>('/api/pipeline/stats').then((pipelineStats) => {
+    getJson<PipelineStats>(
+      `/api/pipeline/stats?repository=${encodeURIComponent(repositoryName)}`
+    ).then((pipelineStats) => {
       if (!disposed) setStats(pipelineStats)
     }).catch((caught: unknown) => {
       if (!disposed) setStatsError(caught instanceof Error ? caught.message : 'Unable to load pipeline statistics')
     })
     return () => { disposed = true }
-  }, [view])
+  }, [view, repositoryName])
 
   return (
     <div className="app-shell">
@@ -194,6 +284,28 @@ function App() {
               <span className="app-version">Versione {appVersion}</span>
             )}
             <div className="status"><span /> Pipeline offline ready</div>
+            <select
+              className="global-language-select"
+              aria-label="Lingua interfaccia"
+              value={language}
+              onChange={(event) => setLanguage(event.target.value as Language)}
+            >
+              <option value="it">Italiano</option>
+              <option value="en">English</option>
+            </select>
+            <select
+              className="global-repository-select"
+              aria-label="Repository attivo"
+              value={selectedRepository}
+              onChange={(event) => setSelectedRepository(event.target.value)}
+            >
+              <option value="">Seleziona repository</option>
+              {repositories.map((item) => (
+                <option key={item.name} value={item.sourcePath}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
           </div>
         </header>
 
@@ -202,17 +314,44 @@ function App() {
         <div hidden={view !== 'dashboard'}>
           <Dashboard facts={facts} stats={stats} statsError={statsError} />
         </div>
-        {visitedViews.has('source') && <div hidden={view !== 'source'}><SourceExplorer /></div>}
-        {visitedViews.has('graph') && <div hidden={view !== 'graph'}><KnowledgeGraph /></div>}
-        {visitedViews.has('flows') && <div hidden={view !== 'flows'}><FlowViewer /></div>}
-        {visitedViews.has('rules') && <div hidden={view !== 'rules'}><BusinessRules facts={facts} /></div>}
-        {visitedViews.has('db2') && <div hidden={view !== 'db2'}><Db2Lineage facts={facts} /></div>}
-        {visitedViews.has('ejb') && <div hidden={view !== 'ejb'}><EjbCatalog /></div>}
-        {visitedViews.has('analysis') && <div hidden={view !== 'analysis'}><PipelineRunner /></div>}
-        {visitedViews.has('semantic') && <div hidden={view !== 'semantic'}><SemanticResults /></div>}
-        {visitedViews.has('ddd') && <div hidden={view !== 'ddd'}><ModernizationView /></div>}
-        {visitedViews.has('documentation') && <div hidden={view !== 'documentation'}><DocumentationView /></div>}
-        {visitedViews.has('chat') && <div hidden={view !== 'chat'}><RagChat /></div>}
+        {visitedViews.has('source') && <div hidden={view !== 'source'}>
+          <SourceExplorer key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('graph') && <div hidden={view !== 'graph'}>
+          <KnowledgeGraph key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('flows') && <div hidden={view !== 'flows'}>
+          <FlowViewer key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('rules') && <div hidden={view !== 'rules'}>
+          <BusinessRules key={repositoryName} repository={repositoryName} facts={facts} />
+        </div>}
+        {visitedViews.has('db2') && <div hidden={view !== 'db2'}>
+          <Db2Lineage key={repositoryName} repository={repositoryName} facts={facts} />
+        </div>}
+        {visitedViews.has('ejb') && <div hidden={view !== 'ejb'}>
+          <EjbCatalog key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('analysis') && <div hidden={view !== 'analysis'}>
+          <PipelineRunner
+            key={selectedRepository}
+            repositories={repositories}
+            repository={selectedRepository}
+            onRepositoryChange={setSelectedRepository}
+          />
+        </div>}
+        {visitedViews.has('semantic') && <div hidden={view !== 'semantic'}>
+          <SemanticResults key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('ddd') && <div hidden={view !== 'ddd'}>
+          <ModernizationView key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('documentation') && <div hidden={view !== 'documentation'}>
+          <DocumentationView key={repositoryName} repository={repositoryName} />
+        </div>}
+        {visitedViews.has('chat') && <div hidden={view !== 'chat'}>
+          <RagChat key={repositoryName} repository={repositoryName} />
+        </div>}
       </main>
     </div>
   )
@@ -339,9 +478,7 @@ type SourceContent = {
   message?: string
 }
 
-function SourceExplorer() {
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repository, setRepository] = useState('')
+function SourceExplorer({ repository }: { repository: string }) {
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
   const [page, setPage] = useState(0)
@@ -394,24 +531,6 @@ function SourceExplorer() {
   }
 
   useEffect(() => {
-    const loadRepositories = async () => {
-      try {
-        const result = await getJson<{ repositories: RepositoryOption[] }>(
-          '/api/pipelines/repositories'
-        )
-        setRepositories(result.repositories)
-        setRepository(result.repositories[0]?.name ?? '')
-      } catch (caught) {
-        setError(caught instanceof Error
-          ? caught.message
-          : 'Impossibile caricare i repository')
-        setLoading(false)
-      }
-    }
-    void loadRepositories()
-  }, [])
-
-  useEffect(() => {
     if (!repository) return
     setPage(0)
     setSelected(null)
@@ -428,16 +547,7 @@ function SourceExplorer() {
           <h2>Repository File Explorer</h2>
         </div>
         <div className="source-filters">
-          <select
-            value={repository}
-            onChange={(event) => setRepository(event.target.value)}
-            aria-label="Repository sorgenti"
-          >
-            <option value="">Seleziona repository</option>
-            {repositories.map((item) => (
-              <option key={item.name} value={item.name}>{item.name}</option>
-            ))}
-          </select>
+          <span className="kind">{repository || 'Repository non selezionato'}</span>
           <input
             className="search"
             value={search}
@@ -596,6 +706,9 @@ type GraphRelationshipView = {
 type GraphResult = {
   nodes: GraphNodeView[]
   relationships: GraphRelationshipView[]
+  total?: number
+  offset?: number
+  limit?: number
 }
 
 type GraphSummary = {
@@ -643,12 +756,14 @@ function graphNodeName(node: GraphNodeView): string {
     }
     case 'StrutsAction':
       return stripPackage(node.key)
+    case 'ObjectFunction':
+      return `${node.key}${properties.objectName ? ` · ${properties.objectName}` : ''}`
     default:
       return className(node.key)
   }
 }
 
-function KnowledgeGraph() {
+function KnowledgeGraph({ repository }: { repository: string }) {
   const [query, setQuery] = useState('')
   const [label, setLabel] = useState('StrutsAction')
   const [summary, setSummary] = useState<GraphSummary | null>(null)
@@ -658,6 +773,7 @@ function KnowledgeGraph() {
   const [error, setError] = useState('')
   const [layer, setLayer] = useState<GraphLayer>('architecture')
   const [showRelationLabels, setShowRelationLabels] = useState(false)
+  const [graphOffset, setGraphOffset] = useState(0)
 
   const defaultLabel = (nextLayer: GraphLayer) => {
     if (nextLayer === 'architecture') return 'StrutsAction'
@@ -667,18 +783,21 @@ function KnowledgeGraph() {
     return label
   }
 
-  async function explore(search = query) {
+  async function explore(search = query, nextOffset = graphOffset) {
     setLoading(true)
     setError('')
     try {
       const params = new URLSearchParams({
+        repository,
         q: search,
         label,
-        limit: layer === 'focus' ? '24' : '12',
+        offset: String(nextOffset),
+        limit: layer === 'flows' ? '1' : layer === 'focus' ? '24' : '12',
         t: Date.now().toString()
       })
       const result = await getJson<GraphResult>(`/phase4/graph/explore?${params}`)
       setGraph(result)
+      setGraphOffset(result.offset ?? nextOffset)
       setSelected(null)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to query the knowledge graph')
@@ -692,12 +811,15 @@ function KnowledgeGraph() {
     setError('')
     try {
       const params = new URLSearchParams({
+        repository,
         q: '',
         label: nextLabel,
-        limit: '12',
+        offset: '0',
+        limit: nextLabel === 'EndToEndFlow' ? '1' : '12',
         t: Date.now().toString()
       })
       setGraph(await getJson<GraphResult>(`/phase4/graph/explore?${params}`))
+      setGraphOffset(0)
       setQuery('')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load graph layer')
@@ -712,6 +834,7 @@ function KnowledgeGraph() {
     setError('')
     try {
       const params = new URLSearchParams({
+        repository,
         key: node.key,
         limit: '24',
         t: Date.now().toString()
@@ -729,15 +852,19 @@ function KnowledgeGraph() {
 
   useEffect(() => {
     Promise.all([
-      getJson<GraphSummary>('/phase4/graph/summary'),
-      getJson<GraphResult>('/phase4/graph/explore?label=StrutsAction&limit=12')
+      getJson<GraphSummary>(
+        `/phase4/graph/summary?repository=${encodeURIComponent(repository)}`
+      ),
+      getJson<GraphResult>(
+        `/phase4/graph/explore?repository=${encodeURIComponent(repository)}&label=StrutsAction&limit=12`
+      )
     ]).then(([graphSummary, initialGraph]) => {
       setSummary(graphSummary)
       setGraph(initialGraph)
     }).catch((caught: unknown) => {
       setError(caught instanceof Error ? caught.message : 'Unable to load knowledge graph')
     }).finally(() => setLoading(false))
-  }, [])
+  }, [repository])
 
   const visibleNodeIds = new Set<string>()
   const prioritizedNodes = [...graph.nodes].sort((left, right) => {
@@ -757,7 +884,8 @@ function KnowledgeGraph() {
     const preferred = layer === 'architecture'
       ? ['StrutsAction', 'EjbBean', 'SpringBean', 'Screen']
       : layer === 'flows'
-        ? ['EndToEndFlow', 'StrutsAction', 'Method', 'DB2Table']
+        ? ['StrutsAction', 'Servlet', 'Class', 'EjbBean', 'SpringBean',
+          'Method', 'DB2Table', 'ObjectFunction', 'EndToEndFlow']
         : layer === 'code'
           ? ['Package', 'Class', 'Method', 'SourceEvidence']
           : ['DB2Table', 'Method', 'EndToEndFlow', 'Class']
@@ -765,15 +893,26 @@ function KnowledgeGraph() {
     return index < 0 ? 10 : index
   }
 
+  const flowPositions = layer === 'flows'
+    ? layeredFlowPositions(prioritizedNodes, visibleRelationships)
+    : new Map<string, { x: number; y: number }>()
   const nodes: Node[] = prioritizedNodes.map((node, index) => {
     const column = index % 6
     const row = Math.floor(index / 6)
     const focused = selected?.id === node.id
-    const position = focused
-      ? { x: 480, y: 280 }
+    const nonFocusedIndex = prioritizedNodes.filter((item) =>
+      item.id !== selected?.id
+    ).findIndex((item) => item.id === node.id)
+    const position = flowPositions.get(node.id) ?? (focused
+      ? { x: 0, y: 0 }
       : selected
-        ? radialPosition(index, prioritizedNodes.length, 420, 235)
-        : { x: column * 260, y: row * 180 }
+        ? radialPosition(
+          Math.max(0, nonFocusedIndex),
+          Math.max(1, prioritizedNodes.length - 1),
+          680,
+          430
+        )
+        : { x: column * 310, y: row * 150 })
     return {
       id: node.id,
       position,
@@ -784,6 +923,7 @@ function KnowledgeGraph() {
       },
       style: {
         background: node.label === 'DB2Table' ? '#3a2c14'
+          : node.label === 'ObjectFunction' ? '#3a1f3f'
           : node.label === 'StrutsAction' ? '#173b54'
             : node.label === 'EjbBean' || node.label === 'SpringBean' ? '#263052'
               : '#10283d',
@@ -791,7 +931,18 @@ function KnowledgeGraph() {
         border: node.label === 'EndToEndFlow' ? '2px solid #55c895'
           : '1px solid #20c4d8',
         borderRadius: 8,
-        padding: 10
+        padding: 12,
+        width: 250,
+        minHeight: 72,
+        boxSizing: 'border-box',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        textAlign: 'center',
+        whiteSpace: 'normal',
+        overflowWrap: 'anywhere',
+        wordBreak: 'break-word',
+        lineHeight: 1.35
       }
     }
   })
@@ -814,7 +965,8 @@ function KnowledgeGraph() {
       <div className="knowledge-toolbar panel">
         <form onSubmit={(event) => {
           event.preventDefault()
-          void explore()
+          setGraphOffset(0)
+          void explore(query, 0)
         }}>
           <input
             className="search"
@@ -883,6 +1035,30 @@ function KnowledgeGraph() {
             Etichette relazioni
           </label>
         </div>
+        {layer === 'flows' && label === 'EndToEndFlow' && (
+          <div className="graph-flow-navigation">
+            <button
+              type="button"
+              disabled={loading || graphOffset === 0}
+              onClick={() => void explore(query, graphOffset - 1)}
+            >
+              ← Flusso precedente
+            </button>
+            <strong>
+              Flusso {Math.min(graphOffset + 1, graph.total ?? 0)}
+              {' '}di {(graph.total ?? 0).toLocaleString()}
+            </strong>
+            <button
+              type="button"
+              disabled={loading
+                || !graph.total
+                || graphOffset + 1 >= graph.total}
+              onClick={() => void explore(query, graphOffset + 1)}
+            >
+              Flusso successivo →
+            </button>
+          </div>
+        )}
         {error && <div className="runner-error">{error}</div>}
       </div>
       <div className="knowledge-workspace">
@@ -891,6 +1067,8 @@ function KnowledgeGraph() {
             nodes={nodes}
             edges={edges}
             fitView
+            nodesDraggable
+            minZoom={0.2}
             onNodeClick={(_event, clicked) => {
               const node = clicked.data.node as GraphNodeView
               void inspect(node)
@@ -944,7 +1122,8 @@ function visibleRelationship(type: string, layer: GraphLayer) {
     ]),
     flows: new Set([
       'TRIGGERS_FLOW', 'INVOKES_EJB', 'INVOKES_SPRING',
-      'EXECUTES_METHOD', 'PART_OF_FLOW', 'ACCESSES_DB2'
+      'IMPLEMENTED_BY', 'EXECUTES_METHOD', 'CALLS', 'PART_OF_FLOW',
+      'ACCESSES_DB2', 'READS_TABLE', 'WRITES_TABLE', 'RESOLVES_FUNCTION'
     ]),
     code: new Set(['CONTAINS', 'CALLS', 'IMPLEMENTED_BY', 'PROVENANCE']),
     data: new Set([
@@ -958,14 +1137,69 @@ function visibleRelationship(type: string, layer: GraphLayer) {
 function radialPosition(index: number, total: number, radiusX: number, radiusY: number) {
   const angle = (Math.PI * 2 * index) / Math.max(1, total)
   return {
-    x: 480 + Math.cos(angle) * radiusX,
-    y: 280 + Math.sin(angle) * radiusY
+    x: Math.cos(angle) * radiusX,
+    y: Math.sin(angle) * radiusY
   }
 }
 
-function FlowViewer() {
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repository, setRepository] = useState('')
+function layeredFlowPositions(
+    graphNodes: GraphNodeView[],
+    relationships: GraphRelationshipView[]) {
+    const ids = new Set(graphNodes.map((node) => node.id))
+    const outgoing = new Map<string, string[]>()
+    const incoming = new Map<string, number>()
+    graphNodes.forEach((node) => incoming.set(node.id, 0))
+    relationships.forEach((relationship) => {
+      if (!ids.has(relationship.source) || !ids.has(relationship.target)) return
+      outgoing.set(relationship.source, [
+        ...(outgoing.get(relationship.source) ?? []),
+        relationship.target
+      ])
+      incoming.set(relationship.target, (incoming.get(relationship.target) ?? 0) + 1)
+    })
+    const depth = new Map<string, number>()
+    const queue = graphNodes
+      .filter((node) => (incoming.get(node.id) ?? 0) === 0
+        || node.label === 'StrutsAction'
+        || node.label === 'Servlet')
+      .map((node) => node.id)
+    queue.forEach((id) => depth.set(id, 0))
+    if (queue.length === 0 && graphNodes[0]) {
+      queue.push(graphNodes[0].id)
+      depth.set(graphNodes[0].id, 0)
+    }
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const current = queue[cursor]
+      const nextDepth = (depth.get(current) ?? 0) + 1
+      for (const target of outgoing.get(current) ?? []) {
+        if (!depth.has(target) || (depth.get(target) ?? 0) < nextDepth) {
+          depth.set(target, nextDepth)
+          if (!queue.includes(target)) queue.push(target)
+        }
+      }
+    }
+    graphNodes.forEach((node) => {
+      if (!depth.has(node.id)) depth.set(node.id, 0)
+    })
+    const rows = new Map<number, GraphNodeView[]>()
+    graphNodes.forEach((node) => {
+      const level = depth.get(node.id) ?? 0
+      rows.set(level, [...(rows.get(level) ?? []), node])
+    })
+    const positions = new Map<string, { x: number; y: number }>()
+    for (const [level, levelNodes] of rows) {
+      levelNodes.sort((left, right) => left.key.localeCompare(right.key))
+      levelNodes.forEach((node, index) => {
+        positions.set(node.id, {
+          x: level * 330,
+          y: index * 150 - ((levelNodes.length - 1) * 150) / 2
+        })
+      })
+    }
+  return positions
+}
+
+function FlowViewer({ repository }: { repository: string }) {
   const [query, setQuery] = useState('')
   const [action, setAction] = useState('')
   const [service, setService] = useState('')
@@ -1028,24 +1262,6 @@ function FlowViewer() {
   }
 
   useEffect(() => {
-    const loadRepositories = async () => {
-      try {
-        const result = await getJson<{ repositories: RepositoryOption[] }>(
-          '/api/pipelines/repositories'
-        )
-        setRepositories(result.repositories)
-        setRepository(result.repositories[0]?.name ?? '')
-      } catch (caught) {
-        setLoadError(caught instanceof Error
-          ? caught.message
-          : 'Impossibile caricare i repository')
-        setLoading(false)
-      }
-    }
-    void loadRepositories()
-  }, [])
-
-  useEffect(() => {
     if (!repository) return
     setPage(0)
     void loadFlows(0)
@@ -1070,14 +1286,7 @@ function FlowViewer() {
         </div>
       </div>
       <div className="flow-filters">
-        <select value={repository} onChange={(event) =>
-          setRepository(event.target.value)
-        }>
-          <option value="">Seleziona repository</option>
-          {repositories.map((item) => (
-            <option key={item.name} value={item.name}>{item.name}</option>
-          ))}
-        </select>
+        <span className="kind">{repository || 'Repository non selezionato'}</span>
         <input
           className="search"
           value={query}
@@ -1174,7 +1383,10 @@ function FlowViewer() {
   )
 }
 
-function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
+function BusinessRules({
+  repository,
+  facts: _facts
+}: { repository: string; facts: Fact[] }) {
   const [rules, setRules] = useState<Fact[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -1184,7 +1396,7 @@ function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
     setError('')
     try {
       const concepts = await getJson<Fact[]>(
-        `/api/pipeline/facts?kind=BUSINESS_CONCEPT&limit=5000&t=${Date.now()}`
+        `/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=BUSINESS_CONCEPT&limit=5000&t=${Date.now()}`
       )
       setRules(concepts.filter((concept) =>
         concept.conceptKind === 'BUSINESS_RULE'
@@ -1200,7 +1412,7 @@ function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
 
   useEffect(() => {
     void loadRules()
-  }, [])
+  }, [repository])
 
   return (
     <section className="panel business-rules">
@@ -1261,7 +1473,10 @@ function BusinessRules({ facts: _facts }: { facts: Fact[] }) {
   )
 }
 
-function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
+function Db2Lineage({
+  repository,
+  facts: _facts
+}: { repository: string; facts: Fact[] }) {
   const [rows, setRows] = useState<Fact[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -1269,7 +1484,7 @@ function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
   const loadRows = () => {
     setLoading(true)
     setLoadError('')
-    return getJson<Fact[]>(`/api/pipeline/facts?kind=DB2_QUERY&limit=5000&t=${Date.now()}`)
+    return getJson<Fact[]>(`/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=DB2_QUERY&limit=5000&t=${Date.now()}`)
       .then(setRows)
       .catch((caught: unknown) => {
         setLoadError(caught instanceof Error
@@ -1281,7 +1496,7 @@ function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
 
   useEffect(() => {
     void loadRows()
-  }, [])
+  }, [repository])
 
   return (
     <section className="panel">
@@ -1319,21 +1534,21 @@ function Db2Lineage({ facts: _facts }: { facts: Fact[] }) {
   )
 }
 
-function EjbCatalog() {
+function EjbCatalog({ repository }: { repository: string }) {
   const [beans, setBeans] = useState<Fact[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
     Promise.all([
-      getJson<Fact[]>('/api/pipeline/facts?kind=EJB_BEAN&limit=500'),
-      getJson<Fact[]>('/api/pipeline/facts?kind=EJB_BINDING&limit=500')
+      getJson<Fact[]>(`/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=EJB_BEAN&limit=500`),
+      getJson<Fact[]>(`/api/pipeline/facts?repository=${encodeURIComponent(repository)}&kind=EJB_BINDING&limit=500`)
     ]).then(([annotated, descriptors]) => {
       setBeans([...annotated, ...descriptors])
     }).catch((caught: unknown) => {
       setLoadError(caught instanceof Error ? caught.message : 'Unable to load EJB facts')
     }).finally(() => setLoading(false))
-  }, [])
+  }, [repository])
 
   return (
     <section className="panel">
@@ -1391,6 +1606,8 @@ type SemanticJob = {
   state?: 'QUEUED' | 'RUNNING' | 'CANCELLING' |
     'COMPLETED' | 'FAILED' | 'CANCELLED'
   processed?: number
+  total?: number
+  progressPercent?: number
   startedAt?: string
   finishedAt?: string
   error?: string
@@ -1403,6 +1620,10 @@ type SemanticDomain = {
   candidates: number
   triageReasons: Record<string, number>
   packages: string[]
+  javaSources: Array<{
+    sourceFile: string
+    classes: string[]
+  }>
 }
 
 type SemanticCandidate = {
@@ -1476,7 +1697,10 @@ function readSemanticCatalogSession(): {
     }
     return {
       repository: parsed.repository,
-      catalog: parsed.catalog as SemanticDomain[]
+      catalog: (parsed.catalog as SemanticDomain[]).map((domain) => ({
+        ...domain,
+        javaSources: []
+      }))
     }
   } catch {
     return null
@@ -1640,12 +1864,18 @@ async function postPipeline(
   return body
 }
 
-function PipelineRunner() {
+function PipelineRunner({
+  repositories,
+  repository,
+  onRepositoryChange
+}: {
+  repositories: RepositoryOption[]
+  repository: string
+  onRepositoryChange: (repository: string) => void
+}) {
   const [savedCatalog] = useState(readSemanticCatalogSession)
   const [savedAiSetup] = useState(readAiSetupSession)
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repositoriesLoading, setRepositoriesLoading] = useState(true)
-  const [repository, setRepository] = useState('')
+  const repositoriesLoading = repositories.length === 0
   const [output, setOutput] = useState('')
   const [aiProvider, setAiProvider] = useState<AiProvider>(savedAiSetup.provider)
   const [aiNodeUrl, setAiNodeUrl] = useState(savedAiSetup.url)
@@ -1655,7 +1885,14 @@ function PipelineRunner() {
   const [aiCatalog, setAiCatalog] = useState<SemanticDomain[]>(
     savedCatalog?.catalog || []
   )
+  const [aiJavaSources, setAiJavaSources] = useState<Array<{
+    sourceFile: string
+    classes: string[]
+    domain: string
+    module: string
+  }>>([])
   const [aiCandidates, setAiCandidates] = useState<SemanticCandidate[]>([])
+  const [aiCandidateOffset, setAiCandidateOffset] = useState(0)
   const [aiCandidatesLoaded, setAiCandidatesLoaded] = useState(false)
   const [aiCatalogLoading, setAiCatalogLoading] = useState(false)
   const [aiDomain, setAiDomain] = useState('')
@@ -1665,7 +1902,7 @@ function PipelineRunner() {
   const [aiSource, setAiSource] = useState('')
   const [aiMethod, setAiMethod] = useState('')
   const [aiOffset, setAiOffset] = useState(0)
-  const [aiLimit, setAiLimit] = useState(100)
+  const [aiLimit, setAiLimit] = useState(5000)
   const [runs, setRuns] = useState<PipelineRun[]>(
     pipelineSteps.map((step) => ({ label: step.label, status: 'pending' }))
   )
@@ -1681,43 +1918,24 @@ function PipelineRunner() {
   }, [aiProvider, aiNodeUrl])
 
   useEffect(() => {
-    let disposed = false
-    const loadRepositories = async () => {
-      setRepositoriesLoading(true)
-      try {
-        const result = await getJson<{ repositories: RepositoryOption[] }>(
-          '/api/pipelines/repositories'
-        )
-        if (disposed) return
-        setRepositories(result.repositories)
-        const savedName = savedCatalog?.repository
-          .replace(/[\\/]+$/, '')
-          .split(/[\\/]/)
-          .pop()
-        const selected = result.repositories.find((item) =>
-          item.sourcePath === savedCatalog?.repository || item.name === savedName
-        ) ?? result.repositories[0]
-        if (selected) {
-          setRepository(selected.sourcePath)
-          setOutput(selected.outputDirectory)
-        } else {
-          setError('Nessun repository di primo livello trovato nel volume SOURCE_REPOSITORY.')
-        }
-      } catch (caught) {
-        if (!disposed) {
-          setError(caught instanceof Error
-            ? caught.message
-            : 'Impossibile elencare i repository montati nel container')
-        }
-      } finally {
-        if (!disposed) setRepositoriesLoading(false)
-      }
+    const selected = repositories.find((item) => item.sourcePath === repository)
+    setOutput(selected?.outputDirectory ?? '')
+    setAiCatalog([])
+    setAiCandidates([])
+    setAiCandidatesLoaded(false)
+    setAiDomain('')
+    setAiModule('')
+    setAiPackage('')
+    setAiReason('')
+    setAiSource('')
+    setAiMethod('')
+    setAiOffset(0)
+    setRuns(pipelineSteps.map((step) => ({ label: step.label, status: 'pending' })))
+    sessionStorage.removeItem(semanticCatalogSessionKey)
+    if (repository) {
+      void loadAiCatalog()
     }
-    void loadRepositories()
-    return () => {
-      disposed = true
-    }
-  }, [])
+  }, [repository])
 
   function semanticScope(
       overrides: SemanticScopeInput = {}): URLSearchParams {
@@ -1836,7 +2054,7 @@ function PipelineRunner() {
           ? {
             ...run,
             status: 'running',
-            detail: `${job.state} · ${job.processed ?? 0} candidati elaborati`
+            detail: formatSemanticProgress(job)
           }
           : run
       ))
@@ -1937,6 +2155,18 @@ function PipelineRunner() {
   const availableReasons = Array.from(new Set(
     availableModules.flatMap((item) => Object.keys(item.triageReasons))
   )).sort()
+  const availableJavaSources = aiJavaSources
+    .sort((left, right) => left.sourceFile.localeCompare(right.sourceFile))
+  const selectedJavaSource = availableJavaSources.find(
+    (source) => source.sourceFile === aiSource
+  )
+  const moduleSelectValue = selectedJavaSource
+    ? [
+      selectedJavaSource.domain,
+      selectedJavaSource.module,
+      selectedJavaSource.sourceFile
+    ].map(encodeURIComponent).join('::')
+    : aiModule
 
   async function loadAiCatalog() {
     setAiCatalogLoading(true)
@@ -1953,6 +2183,7 @@ function PipelineRunner() {
       }))
       setAiCandidates([])
       setAiCandidatesLoaded(false)
+      setAiJavaSources([])
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load semantic catalog')
     } finally {
@@ -1960,15 +2191,52 @@ function PipelineRunner() {
     }
   }
 
-  async function loadAiCandidates() {
+  useEffect(() => {
+    if (!repository || !aiDomain || !aiModule) {
+      setAiJavaSources([])
+      return
+    }
+    const controller = new AbortController()
+    const params = new URLSearchParams({
+      repository: repository.trim(),
+      domain: aiDomain,
+      module: aiModule
+    })
+    fetch(`/api/pipelines/semantic-sources?${params}`, {
+      signal: controller.signal
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(
+          `Unable to load Java sources: ${response.status}`
+        )
+        const sources = await response.json() as Array<{
+          sourceFile: string
+          classes: string[]
+        }>
+        setAiJavaSources(sources.map((source) => ({
+          ...source, domain: aiDomain, module: aiModule
+        })))
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === 'AbortError') return
+        setAiJavaSources([])
+        setError(caught instanceof Error
+          ? caught.message
+          : 'Unable to load Java sources')
+      })
+    return () => controller.abort()
+  }, [repository, aiDomain, aiModule])
+
+  async function loadAiCandidates(nextOffset = 0) {
     setAiCatalogLoading(true)
     setError('')
     try {
-      const params = semanticScope({ limit: Math.min(aiLimit, 500), offset: 0 })
+      const params = semanticScope({ limit: 100, offset: nextOffset })
       params.set('repository', repository.trim())
       setAiCandidates(await getJson<SemanticCandidate[]>(
         `/api/pipelines/semantic-candidates?${params}`
       ))
+      setAiCandidateOffset(nextOffset)
       setAiCandidatesLoaded(true)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load semantic candidates')
@@ -2044,8 +2312,7 @@ function PipelineRunner() {
                 const selected = repositories.find(
                   (item) => item.sourcePath === event.target.value
                 )
-                setRepository(selected?.sourcePath ?? '')
-                setOutput(selected?.outputDirectory ?? '')
+                onRepositoryChange(selected?.sourcePath ?? '')
               }}
               disabled={running !== null || repositoriesLoading}
               required
@@ -2201,7 +2468,7 @@ function PipelineRunner() {
                 disabled={running !== null || aiCatalogLoading || !repository}
                 title="Scansiona localmente i sorgenti per costruire domini, moduli e conteggi; non chiama il Nodo AI."
               >
-                {aiCatalogLoading ? 'Scansione candidati…' : 'Carica domini e moduli'}
+                {aiCatalogLoading ? 'Scansione struttura…' : 'Carica domini e moduli'}
               </button>
             </div>
             <div className="ai-scope-grid">
@@ -2215,6 +2482,8 @@ function PipelineRunner() {
                   onChange={(event) => {
                     setAiDomain(event.target.value)
                     setAiModule('')
+                    setAiSource('')
+                    setAiMethod('')
                   }}
                   disabled={running !== null || aiCatalog.length === 0}
                 >
@@ -2231,16 +2500,39 @@ function PipelineRunner() {
                   description="Sottoinsieme applicativo ricavato dai primi livelli del percorso del file sorgente."
                 />
                 <select
-                  value={aiModule}
-                  onChange={(event) => setAiModule(event.target.value)}
+                  value={moduleSelectValue}
+                  onChange={(event) => {
+                    const selection = event.target.value.split('::')
+                    if (selection.length === 3) {
+                      setAiDomain(decodeURIComponent(selection[0]))
+                      setAiModule(decodeURIComponent(selection[1]))
+                      setAiSource(decodeURIComponent(selection[2]))
+                    } else {
+                      setAiModule(event.target.value)
+                      setAiSource('')
+                    }
+                    setAiMethod('')
+                  }}
                   disabled={running !== null || aiCatalog.length === 0}
                 >
                   <option value="">Tutti i moduli</option>
                   {availableModules.map((item) => (
-                    <option key={item.module} value={item.module}>
-                      {item.module} ({item.candidates})
+                    <option key={`module-${item.domain}-${item.module}`} value={item.module}>
+                      {item.module} ({item.candidates} candidati)
                     </option>
                   ))}
+                  {aiJavaSources.length > 0 && (
+                    <optgroup label={`${aiDomain} / ${aiModule} — classi package EJB`}>
+                      {aiJavaSources.map((source) => (
+                          <option
+                            key={`ejb-${source.domain}-${source.module}-${source.sourceFile}`}
+                            value={`${encodeURIComponent(source.domain)}::${encodeURIComponent(source.module)}::${encodeURIComponent(source.sourceFile)}`}
+                          >
+                            {source.classes.join(', ')}
+                          </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
               <label>
@@ -2277,11 +2569,33 @@ function PipelineRunner() {
                   description="Percorso relativo completo di un singolo file Java da analizzare."
                 />
                 <input
+                  list="ai-java-source-files"
                   value={aiSource}
-                  onChange={(event) => setAiSource(event.target.value)}
+                  onChange={(event) => {
+                    const nextSource = event.target.value
+                    setAiSource(nextSource)
+                    const selectedSource = availableJavaSources.find(
+                      (source) => source.sourceFile === nextSource
+                    )
+                    if (selectedSource) {
+                      setAiDomain(selectedSource.domain)
+                      setAiModule(selectedSource.module)
+                      setAiMethod('')
+                    }
+                  }}
                   placeholder="DRFT/.../DraftIssueAction.java"
                   disabled={running !== null}
                 />
+                <datalist id="ai-java-source-files">
+                  {availableJavaSources.map((source) => (
+                    <option
+                      key={source.sourceFile}
+                      value={source.sourceFile}
+                    >
+                      {source.classes.join(', ')}
+                    </option>
+                  ))}
+                </datalist>
               </label>
               <label>
                 <TooltipLabel
@@ -2326,7 +2640,7 @@ function PipelineRunner() {
             <button
               className="secondary-button"
               type="button"
-              onClick={() => void loadAiCandidates()}
+              onClick={() => void loadAiCandidates(0)}
               disabled={running !== null || aiCatalogLoading || !repository}
               title="Mostra i singoli metodi che corrispondono ai filtri selezionati senza inviarli al modello AI."
             >
@@ -2352,8 +2666,20 @@ function PipelineRunner() {
               <div>
                 <strong>{semanticJob.state}</strong>
                 <span>
-                  {semanticJob.processed ?? 0} candidati elaborati
+                  {formatSemanticProgress(semanticJob)}
                 </span>
+                <div
+                  className="semantic-job-progress"
+                  role="progressbar"
+                  aria-label="Progresso analisi AI"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={semanticJob.progressPercent ?? 0}
+                >
+                  <span style={{
+                    width: `${semanticJob.progressPercent ?? 0}%`
+                  }} />
+                </div>
                 <small>Job {semanticJob.id}</small>
               </div>
               <button
@@ -2439,6 +2765,25 @@ function PipelineRunner() {
               </p>
             )}
           </div>
+          <div className="semantic-pagination">
+            <button
+              type="button"
+              disabled={aiCatalogLoading || aiCandidateOffset === 0}
+              onClick={() => void loadAiCandidates(
+                Math.max(0, aiCandidateOffset - 100)
+              )}
+            >
+              ← Precedente
+            </button>
+            <span>Offset {aiCandidateOffset}</span>
+            <button
+              type="button"
+              disabled={aiCatalogLoading || aiCandidates.length < 100}
+              onClick={() => void loadAiCandidates(aiCandidateOffset + 100)}
+            >
+              Successiva →
+            </button>
+          </div>
         </div>
       )}
 
@@ -2476,6 +2821,14 @@ function PipelineRunner() {
   )
 }
 
+function formatSemanticProgress(job: SemanticJob) {
+  const processed = job.processed ?? 0
+  const total = job.total ?? 0
+  return total > 0
+    ? `${processed} di ${total} analizzati dal LLM (${job.progressPercent ?? 0}%)`
+    : 'Preparazione candidati…'
+}
+
 type SemanticResultItem = {
   promptKey: string
   modelName: string
@@ -2504,9 +2857,7 @@ type SemanticResultsPage = {
   malformedLines?: number
 }
 
-function SemanticResults() {
-  const [repositories, setRepositories] = useState<RepositoryOption[]>([])
-  const [repository, setRepository] = useState('')
+function SemanticResults({ repository }: { repository: string }) {
   const [domain, setDomain] = useState('')
   const [moduleName, setModuleName] = useState('')
   const [packagePrefix, setPackagePrefix] = useState('')
@@ -2525,21 +2876,21 @@ function SemanticResults() {
   const [error, setError] = useState('')
   const requestId = useRef(0)
 
-  async function load(nextPage = page) {
+  async function load(nextPage = page, resetFilters = false) {
     if (!repository) return
     const currentRequest = ++requestId.current
     setLoading(true)
     setError('')
     const params = new URLSearchParams({
       repository,
-      domain,
-      module: moduleName,
-      packagePrefix,
-      triageReason,
-      sourceFile,
-      methodName,
-      status,
-      q: search,
+      domain: resetFilters ? '' : domain,
+      module: resetFilters ? '' : moduleName,
+      packagePrefix: resetFilters ? '' : packagePrefix,
+      triageReason: resetFilters ? '' : triageReason,
+      sourceFile: resetFilters ? '' : sourceFile,
+      methodName: resetFilters ? '' : methodName,
+      status: resetFilters ? '' : status,
+      q: resetFilters ? '' : search,
       offset: String(nextPage * 25),
       limit: '25',
       t: Date.now().toString()
@@ -2566,31 +2917,19 @@ function SemanticResults() {
   }
 
   useEffect(() => {
-    let disposed = false
-    getJson<{ repositories: RepositoryOption[] }>('/api/pipelines/repositories')
-      .then((loaded) => {
-        if (disposed) return
-        setRepositories(loaded.repositories)
-        if (loaded.repositories.length) setRepository(loaded.repositories[0].name)
-        else {
-          setLoading(false)
-          setError('Nessun repository disponibile nel volume sorgenti.')
-        }
-      })
-      .catch((caught: unknown) => {
-        if (disposed) return
-        setLoading(false)
-        setError(caught instanceof Error ? caught.message : 'Impossibile caricare i repository')
-      })
-    return () => { disposed = true }
-  }, [])
-
-  useEffect(() => {
     if (!repository) return
+    setDomain('')
+    setModuleName('')
+    setPackagePrefix('')
+    setTriageReason('')
+    setStatus('')
+    setSourceFile('')
+    setMethodName('')
+    setSearch('')
     setPage(0)
     setSelected(null)
     setResult({ total: 0, offset: 0, limit: 25, items: [], scopes: {}, domains: [], modules: [] })
-    void load(0)
+    void load(0, true)
     return () => { requestId.current++ }
   }, [repository])
 
@@ -2623,22 +2962,9 @@ function SemanticResults() {
           <select
             aria-label="Repository output semantici"
             value={repository}
-            onChange={(event) => {
-              setDomain('')
-              setModuleName('')
-              setPackagePrefix('')
-              setTriageReason('')
-              setStatus('')
-              setSourceFile('')
-              setMethodName('')
-              setSearch('')
-              setRepository(event.target.value)
-            }}
+            disabled
           >
-            <option value="" disabled>Seleziona repository</option>
-            {repositories.map((item) => (
-              <option key={item.name} value={item.name}>{item.name}</option>
-            ))}
+            <option value={repository}>{repository || 'Repository non selezionato'}</option>
           </select>
           <input
             className="search"
@@ -2664,6 +2990,7 @@ function SemanticResults() {
           <select value={triageReason} onChange={(event) => setTriageReason(event.target.value)}>
             <option value="">Tutte le ragioni triage</option>
             <option value="DB_ACCESS">DB_ACCESS</option>
+            <option value="EJB_BUSINESS">EJB_BUSINESS</option>
             <option value="COMPLEXITY">COMPLEXITY</option>
             <option value="ANNOTATED_BUSINESS">ANNOTATED_BUSINESS</option>
             <option value="AI_RESULT">AI_RESULT legacy</option>
@@ -2799,7 +3126,21 @@ function SemanticResults() {
                 <small>Scope: {selected.scope}</small>
                 <small>Modello: {selected.modelName}</small>
               </div>
-              <pre className="semantic-response">{selected.response}</pre>
+              <div className="semantic-response">
+                {formatSemanticResponse(selected.response).map((section, index) => (
+                  <section
+                    className="semantic-response-section"
+                    key={`${section.title}-${index}`}
+                  >
+                    <h3>{section.title}</h3>
+                    <ul>
+                      {section.items.map((item, itemIndex) => (
+                        <li key={`${itemIndex}-${item}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
             </>
           ) : (
             <p className="empty">Seleziona una riga per leggere la risposta completa.</p>
@@ -2832,7 +3173,7 @@ type DddPage = {
   contracts: string[]
 }
 
-function ModernizationView() {
+function ModernizationView({ repository }: { repository: string }) {
   const [domain, setDomain] = useState('')
   const [kind, setKind] = useState('')
   const [query, setQuery] = useState('')
@@ -2845,12 +3186,15 @@ function ModernizationView() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  async function load(nextPage = page) {
+  async function load(nextPage = page, resetFilters = false) {
     setLoading(true)
     setError('')
     try {
       const params = new URLSearchParams({
-        domain, kind, q: query,
+        repository,
+        domain: resetFilters ? '' : domain,
+        kind: resetFilters ? '' : kind,
+        q: resetFilters ? '' : query,
         offset: String(nextPage * 100),
         limit: '100'
       })
@@ -2866,7 +3210,14 @@ function ModernizationView() {
     }
   }
 
-  useEffect(() => { void load(0) }, [])
+  useEffect(() => {
+    setDomain('')
+    setKind('')
+    setQuery('')
+    setPage(0)
+    setSelected(null)
+    void load(0, true)
+  }, [repository])
   const pages = Math.max(1, Math.ceil(data.total / 100))
 
   return (
@@ -2976,7 +3327,7 @@ type DocumentationPage = {
   categories: Record<string, number>
 }
 
-function DocumentationView() {
+function DocumentationView({ repository }: { repository: string }) {
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
   const [data, setData] = useState<DocumentationPage>({
@@ -2987,11 +3338,16 @@ function DocumentationView() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  async function load() {
+  async function load(resetFilters = false) {
     setLoading(true)
     setError('')
     try {
-      const params = new URLSearchParams({ category, q: query, t: Date.now().toString() })
+      const params = new URLSearchParams({
+        repository,
+        category: resetFilters ? '' : category,
+        q: resetFilters ? '' : query,
+        t: Date.now().toString()
+      })
       const loaded = await getJson<DocumentationPage>(
         `/api/modernization-outputs/documentation?${params}`
       )
@@ -3008,7 +3364,7 @@ function DocumentationView() {
   async function openDocument(item: DocumentationItem) {
     setSelected(item)
     setContent('')
-    const params = new URLSearchParams({ path: item.path })
+    const params = new URLSearchParams({ repository, path: item.path })
     try {
       const result = await getJson<{ content: string }>(
         `/api/modernization-outputs/documentation/content?${params}`
@@ -3019,7 +3375,13 @@ function DocumentationView() {
     }
   }
 
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    setCategory('')
+    setQuery('')
+    setSelected(null)
+    setContent('')
+    void load(true)
+  }, [repository])
 
   return (
     <section className="documentation-view">
@@ -3081,7 +3443,7 @@ function groupDocuments(items: DocumentationItem[]) {
   }, {})
 }
 
-function RagChat() {
+function RagChat({ repository }: { repository: string }) {
   const [query, setQuery] = useState('')
   const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([])
   const [citations, setCitations] = useState<RagCitation[]>([])
@@ -3111,7 +3473,7 @@ function RagChat() {
       const response = await fetch('/api/rag/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: prompt, limit: 5, offset: 0 })
+        body: JSON.stringify({ query: prompt, repository, limit: 5, offset: 0 })
       })
       if (!response.ok) throw new Error(`RAG request failed: ${response.status}`)
       const result = await response.json() as RagResponse
@@ -3145,6 +3507,7 @@ function RagChat() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query: lastRagQuery,
+          repository,
           limit: 5,
           offset: ragOffset
         })

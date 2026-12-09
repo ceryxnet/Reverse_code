@@ -4,4 +4,4 @@ services:
       RAG_INPUT_DIRECTORY: /app/rag-output
     volumes:
       - "${SOURCE_REPOSITORY:?SOURCE_REPOSITORY deve indicare il repository da analizzare}:/input/legacy-app:ro,z"
-      - "${ANALYSIS_OUTPUT:?ANALYSIS_OUTPUT deve indicare la directory di output}:/app/rag-output:z"
+      - "${OUTPUT_REPOSITORY:-${ANALYSIS_OUTPUT:?OUTPUT_REPOSITORY deve indicare la directory di output}}:/app/rag-output:z"

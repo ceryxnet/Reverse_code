@@ -28,7 +28,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongConsumer;
@@ -62,18 +61,34 @@ public final class SemanticTriageAndCache {
             Path sourceRoot, Path outputDirectory,
             SemanticExtractionScope scope, AtomicBoolean cancelRequested,
             LongConsumer progress) throws Exception {
+        return extract(sourceRoot, outputDirectory, scope,
+                cancelRequested, ignored -> { }, progress);
+    }
+
+    public SemanticExtractionSummary extract(
+            Path sourceRoot, Path outputDirectory,
+            SemanticExtractionScope scope, AtomicBoolean cancelRequested,
+            LongConsumer total, LongConsumer progress) throws Exception {
         Files.createDirectories(outputDirectory);
         validateNode();
         Path cachePath = outputDirectory.resolve("semantic-response-cache.jsonl");
         Map<String, String> cache = readCache(cachePath);
         TriageResult triage = triage(sourceRoot, cancelRequested);
-        List<SemanticCandidateArtifact> selected = triage.candidates().stream()
+        List<SemanticCandidateArtifact> scopedCandidates =
+                scope.sourceFile().isBlank()
+                        && scope.packagePrefix().isBlank()
+                        && scope.module().isBlank()
+                        ? triage.candidates()
+                        : candidatePreview(sourceRoot, scope);
+        List<SemanticCandidateArtifact> selected = scopedCandidates.stream()
                 .filter(scope::matches)
                 .skip(scope.offset())
                 .limit(scope.limit())
                 .toList();
+        total.accept(selected.size());
         Path findingsPath = outputDirectory.resolve(scope.fileName());
         if (selected.isEmpty()) {
+            total.accept(0);
             return new SemanticExtractionSummary(
                     0, triage.excluded(), 0, 0, 0, 0, 0);
         }
@@ -83,6 +98,7 @@ public final class SemanticTriageAndCache {
         long failures = 0;
         long circuitOpen = 0;
         long payloadBytes = 0;
+        long processedCandidates = 0;
 
         try (BufferedWriter findingsWriter = Files.newBufferedWriter(findingsPath,
                 StandardCharsets.UTF_8, StandardOpenOption.CREATE,
@@ -108,6 +124,8 @@ public final class SemanticTriageAndCache {
                 } else {
                     if (Instant.now().isBefore(circuitOpenUntil)) {
                         circuitOpen++;
+                        processedCandidates++;
+                        progress.accept(processedCandidates);
                         continue;
                     }
                     inferenceCalls++;
@@ -148,7 +166,8 @@ public final class SemanticTriageAndCache {
                         response == null ? "" : response, Instant.now().toString());
                 findingsWriter.write(toFindingJson(finding));
                 findingsWriter.newLine();
-                progress.accept(inferenceCalls + cacheHits + failures + circuitOpen);
+                processedCandidates++;
+                progress.accept(processedCandidates);
             }
         }
         if (inferenceCalls > 0 && cacheHits == 0 && failures >= inferenceCalls) {
@@ -164,7 +183,9 @@ public final class SemanticTriageAndCache {
 
     public List<SemanticCandidateSummary> candidates(
             Path sourceRoot, SemanticExtractionScope scope) throws IOException {
-        return triage(sourceRoot).candidates().stream()
+        List<SemanticCandidateArtifact> scopedCandidates =
+                candidatePreview(sourceRoot, scope);
+        return scopedCandidates.stream()
                 .filter(scope::matches)
                 .skip(scope.offset())
                 .limit(scope.limit())
@@ -172,32 +193,222 @@ public final class SemanticTriageAndCache {
                 .toList();
     }
 
-    public List<SemanticDomainSummary> domains(Path sourceRoot) throws IOException {
-        Map<String, List<SemanticCandidateArtifact>> grouped =
-                triage(sourceRoot).candidates().stream()
-                .collect(Collectors.groupingBy(candidate ->
-                        SemanticExtractionScope.domainFor(candidate.sourceFile())
-                                + "\0"
-                                + SemanticExtractionScope.moduleFor(candidate.sourceFile()),
-                        TreeMap::new, Collectors.toList()));
-        List<SemanticDomainSummary> result = new ArrayList<>();
-        for (Map.Entry<String, List<SemanticCandidateArtifact>> entry
-                : grouped.entrySet()) {
-            String[] key = entry.getKey().split("\0", -1);
-            List<String> packages = entry.getValue().stream()
-                    .map(candidate -> packageName(candidate.declaringType()))
-                    .filter(packageName -> !packageName.isBlank())
-                    .distinct()
-                    .sorted()
-                    .toList();
-            Map<String, Long> reasons = entry.getValue().stream()
-                    .collect(Collectors.groupingBy(
-                            SemanticCandidateArtifact::triageReason,
-                            TreeMap::new, Collectors.counting()));
-            result.add(new SemanticDomainSummary(
-                    key[0], key[1], entry.getValue().size(), reasons, packages));
+    private static List<SemanticCandidateArtifact> candidatePreview(
+            Path sourceRoot, SemanticExtractionScope scope) throws IOException {
+        if (scope.sourceFile().isBlank()) {
+            List<SemanticCandidateArtifact> result = new ArrayList<>();
+            long required = (long) scope.offset() + scope.limit();
+            boolean manualSelection = !scope.packagePrefix().isBlank()
+                    || !scope.module().isBlank();
+            try (var walk = Files.walk(sourceRoot)) {
+                for (Path source : (Iterable<Path>) walk.filter(Files::isRegularFile)
+                        .filter(path -> path.getFileName().toString()
+                                .toLowerCase(Locale.ROOT).endsWith(".java"))
+                        .filter(path -> !isExcluded(sourceRoot, path))
+                        .filter(path -> sourceMatchesDirectoryScope(
+                                sourceRoot, path, scope))::iterator) {
+                    for (SemanticCandidateArtifact candidate
+                            : manualSelection
+                                    ? fileCandidates(sourceRoot, source)
+                                    : fileTriageCandidates(sourceRoot, source)) {
+                        if (!scope.matches(candidate)) continue;
+                        result.add(candidate);
+                        if (result.size() >= required) return result;
+                    }
+                }
+            }
+            return result;
+        }
+        Path root = sourceRoot.toAbsolutePath().normalize();
+        Path source = sourceRoot.resolve(scope.sourceFile())
+                .toAbsolutePath().normalize();
+        if (!source.startsWith(root) || !Files.isRegularFile(source)) {
+            try (var walk = Files.walk(sourceRoot)) {
+                source = walk.filter(Files::isRegularFile)
+                        .filter(path -> sourceRoot.relativize(path).toString()
+                                .replace('\\', '/')
+                                .equalsIgnoreCase(scope.sourceFile()))
+                        .findFirst()
+                        .orElseThrow(() -> new IOException(
+                                "Selected Java source file was not found: "
+                                        + scope.sourceFile()));
+            }
+        }
+        return fileCandidates(sourceRoot, source);
+    }
+
+    private static List<SemanticCandidateArtifact> fileTriageCandidates(
+            Path sourceRoot, Path source) throws IOException {
+        CompilationUnit unit = StaticJavaParser.parse(source);
+        String relative = sourceRoot.relativize(source)
+                .toString().replace('\\', '/');
+        List<SemanticCandidateArtifact> result = new ArrayList<>();
+        for (ClassOrInterfaceDeclaration type
+                : unit.findAll(ClassOrInterfaceDeclaration.class)) {
+            String declaringType = type.getFullyQualifiedName()
+                    .orElse(type.getNameAsString());
+            for (MethodDeclaration method : type.getMethods()) {
+                String sourceText = method.toString();
+                long complexity = mccabe(method);
+                boolean dbAccess = sourceText.matches(
+                        "(?is).*\\b(Statement|PreparedStatement|CallableStatement|executeQuery|executeUpdate|execute|CALL|SELECT|INSERT|UPDATE|DELETE|MERGE)\\b.*");
+                boolean ejbBusiness = isEjbClass(declaringType);
+                if (isBoilerplate(method.getNameAsString())
+                        || declaringType.toLowerCase(Locale.ROOT).contains("dto")
+                        || isLoggingOnly(method.getBody()
+                                .map(Object::toString).orElse(""))
+                        || (!ejbBusiness && complexity <= 2 && !dbAccess
+                        && method.getAnnotations().isEmpty())) {
+                    continue;
+                }
+                result.add(new SemanticCandidateArtifact(
+                        relative, declaringType, method.getNameAsString(),
+                        method.getDeclarationAsString(false, false, true),
+                        method.getBegin().map(position -> position.line).orElse(0),
+                        complexity,
+                        method.getAnnotations().stream()
+                                .map(annotation -> annotation.getNameAsString())
+                                .toList(),
+                        bound(sourceText), candidateReason(
+                                declaringType, method, sourceText, complexity)));
+            }
         }
         return result;
+    }
+
+    private static boolean sourceMatchesDirectoryScope(
+            Path sourceRoot, Path source, SemanticExtractionScope scope) {
+        String relative = sourceRoot.relativize(source)
+                .toString().replace('\\', '/');
+        return (scope.domain().isBlank()
+                || SemanticExtractionScope.domainFor(relative)
+                        .equalsIgnoreCase(scope.domain()))
+                && (scope.module().isBlank()
+                || SemanticExtractionScope.moduleFor(relative)
+                        .equalsIgnoreCase(scope.module()));
+    }
+
+    private static List<SemanticCandidateArtifact> fileCandidates(
+            Path sourceRoot, Path source) throws IOException {
+        CompilationUnit unit = StaticJavaParser.parse(source);
+        String relative = sourceRoot.relativize(source)
+                .toString().replace('\\', '/');
+        List<SemanticCandidateArtifact> result = new ArrayList<>();
+        for (ClassOrInterfaceDeclaration type
+                : unit.findAll(ClassOrInterfaceDeclaration.class)) {
+            String declaringType = type.getFullyQualifiedName()
+                    .orElse(type.getNameAsString());
+            for (MethodDeclaration method : type.getMethods()) {
+                String name = method.getNameAsString();
+                String sourceText = method.toString();
+                if (isBoilerplate(name)
+                        || declaringType.toLowerCase(Locale.ROOT).contains("dto")
+                        || isLoggingOnly(method.getBody()
+                                .map(Object::toString).orElse(""))) {
+                    continue;
+                }
+                result.add(new SemanticCandidateArtifact(
+                        relative, declaringType, name,
+                        method.getDeclarationAsString(false, false, true),
+                        method.getBegin().map(position -> position.line).orElse(0),
+                        mccabe(method),
+                        method.getAnnotations().stream()
+                                .map(annotation -> annotation.getNameAsString())
+                                .toList(),
+                        bound(sourceText), candidateReason(
+                                declaringType, method, sourceText, mccabe(method))));
+            }
+        }
+        return result;
+    }
+
+    public List<SemanticDomainSummary> domains(Path sourceRoot) throws IOException {
+        Map<String, CatalogGroup> groups = new TreeMap<>();
+        try (var walk = Files.walk(sourceRoot)) {
+            for (Path source : (Iterable<Path>) walk.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString()
+                            .toLowerCase(Locale.ROOT).endsWith(".java"))
+                    .filter(path -> !isExcluded(sourceRoot, path))::iterator) {
+                String relative = sourceRoot.relativize(source)
+                        .toString().replace('\\', '/');
+                String key = SemanticExtractionScope.domainFor(relative)
+                        + "\0" + SemanticExtractionScope.moduleFor(relative);
+                CatalogGroup group = groups.computeIfAbsent(key, ignored ->
+                        new CatalogGroup());
+                group.candidates++;
+                int sourceIndex = relative.indexOf("/src/");
+                if (sourceIndex >= 0 && relative.endsWith(".java")) {
+                    String packagePath = relative.substring(
+                            sourceIndex + "/src/".length(),
+                            relative.length() - ".java".length());
+                    int classSeparator = packagePath.lastIndexOf('/');
+                    if (classSeparator >= 0) {
+                        group.packages.add(packagePath.substring(0, classSeparator)
+                                .replace('/', '.'));
+                    }
+                }
+            }
+        }
+        List<SemanticDomainSummary> result = new ArrayList<>();
+        for (Map.Entry<String, CatalogGroup> entry : groups.entrySet()) {
+            String groupKey = entry.getKey();
+            String[] key = groupKey.split("\0", -1);
+            result.add(new SemanticDomainSummary(
+                    key[0], key[1], entry.getValue().candidates,
+                    Map.copyOf(entry.getValue().triageReasons),
+                    entry.getValue().packages.stream().sorted().toList(),
+                    List.of()));
+        }
+        return result;
+    }
+
+    public List<SemanticJavaSourceSummary> javaSources(
+            Path sourceRoot, String domain, String module)
+            throws IOException {
+        List<SemanticJavaSourceSummary> result = new ArrayList<>();
+        try (var walk = Files.walk(sourceRoot)) {
+            for (Path source : (Iterable<Path>) walk.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString()
+                            .toLowerCase(Locale.ROOT).endsWith(".java"))
+                    .filter(path -> !isExcluded(sourceRoot, path))::iterator) {
+                String relative = sourceRoot.relativize(source)
+                        .toString().replace('\\', '/');
+                if ((!domain.isBlank()
+                        && !SemanticExtractionScope.domainFor(relative)
+                                .equalsIgnoreCase(domain))
+                        || (!module.isBlank()
+                        && !SemanticExtractionScope.moduleFor(relative)
+                                .equalsIgnoreCase(module))) {
+                    continue;
+                }
+                CompilationUnit unit = StaticJavaParser.parse(source);
+                List<String> classes = unit.findAll(
+                                ClassOrInterfaceDeclaration.class).stream()
+                        .map(type -> type.getFullyQualifiedName()
+                                .orElse(type.getNameAsString()))
+                        .filter(SemanticTriageAndCache::isEjbClass)
+                        .distinct()
+                        .sorted()
+                        .toList();
+                if (!classes.isEmpty()) {
+                    result.add(new SemanticJavaSourceSummary(relative, classes));
+                }
+            }
+        }
+        result.sort((left, right) -> left.sourceFile()
+                .compareToIgnoreCase(right.sourceFile()));
+        return result;
+    }
+
+    private static final class CatalogGroup {
+        private long candidates;
+        private final Map<String, Long> triageReasons = new TreeMap<>();
+        private final java.util.Set<String> packages = new java.util.TreeSet<>();
+    }
+
+    private static boolean isEjbClass(String className) {
+        return className.toLowerCase(Locale.ROOT).matches(
+                "(?s)(?:^|.*\\.)ejb\\..*");
     }
 
     private static String packageName(String type) {
@@ -243,21 +454,22 @@ public final class SemanticTriageAndCache {
                         boolean dbAccess = sourceText.matches(
                                 "(?is).*\\b(Statement|PreparedStatement|CallableStatement|executeQuery|executeUpdate|execute|CALL|SELECT|INSERT|UPDATE|DELETE|MERGE)\\b.*");
                         boolean boilerplate = isBoilerplate(name);
-                        boolean dtoOnly = declaringType.toLowerCase(Locale.ROOT).contains("dto")
-                                || declaringType.toLowerCase(Locale.ROOT).endsWith("bean");
-                        boolean loggingOnly = sourceText.matches(
-                                "(?is).*\\b(LOG|LOGGER|log)\\.(debug|info|warn|error|trace).*");
+                        String lowerType = declaringType.toLowerCase(Locale.ROOT);
+                        boolean ejbBusiness = isEjbClass(declaringType);
+                        boolean dtoOnly = lowerType.contains("dto");
+                        boolean loggingOnly = isLoggingOnly(method.getBody()
+                                .map(Object::toString).orElse(""));
                         if (boilerplate || dtoOnly || loggingOnly) {
                             excluded++;
                             continue;
                         }
-                        if (complexity <= 2 && !dbAccess
+                        if (!ejbBusiness && complexity <= 2 && !dbAccess
                                 && method.getAnnotations().isEmpty()) {
                             excluded++;
                             continue;
                         }
-                        String reason = dbAccess ? "DB_ACCESS"
-                                : complexity > 2 ? "COMPLEXITY" : "ANNOTATED_BUSINESS";
+                        String reason = candidateReason(
+                                declaringType, method, sourceText, complexity);
                         candidates.add(new SemanticCandidateArtifact(
                                 relative, declaringType, name,
                                 method.getDeclarationAsString(false, false, true),
@@ -278,6 +490,34 @@ public final class SemanticTriageAndCache {
         return lower.startsWith("get") || lower.startsWith("set")
                 || lower.startsWith("is") || lower.equals("tostring")
                 || lower.equals("equals") || lower.equals("hashcode");
+    }
+
+    private static boolean isLoggingOnly(String source) {
+        String withoutLogging = source
+                .replaceAll("(?m)//.*$", "")
+                .replaceAll("(?s)/\\*.*?\\*/", "")
+                .replaceAll(
+                        "(?is)\\b(LOG|LOGGER|log)\\.(?:debug|info|warn|error|trace|finer|fine|severe)\\s*\\([^;]*\\);?",
+                        "")
+                .replaceAll(
+                        "(?s)\\bif\\s*\\(\\s*(?:LOG|LOGGER|log)\\.(?:isDebugEnabled|isInfoEnabled|isTraceEnabled)\\s*\\(\\s*\\)\\s*\\)\\s*\\{?\\s*\\}?",
+                        "")
+                .replaceAll("[\\s{}();]+", "");
+        return !source.replaceAll("[\\s{}();]+", "").isEmpty()
+                && withoutLogging.isEmpty();
+    }
+
+    private static String candidateReason(
+            String declaringType, MethodDeclaration method,
+            String source, long complexity) {
+        if (source.matches(
+                "(?is).*\\b(Statement|PreparedStatement|CallableStatement|executeQuery|executeUpdate|execute|CALL|SELECT|INSERT|UPDATE|DELETE|MERGE)\\b.*")) {
+            return "DB_ACCESS";
+        }
+        if (isEjbClass(declaringType)) return "EJB_BUSINESS";
+        if (complexity > 2) return "COMPLEXITY";
+        if (!method.getAnnotations().isEmpty()) return "ANNOTATED_BUSINESS";
+        return "MANUAL_SELECTION";
     }
 
     private static long mccabe(MethodDeclaration method) {
@@ -306,9 +546,21 @@ public final class SemanticTriageAndCache {
     }
 
     private String buildPrompt(SemanticCandidateArtifact candidate) {
-        return "Extract evidence-grounded business rules, formulas, validations, "
-                + "authorization constraints and outcomes. "
-                + "Do not invent technology concepts. "
+        return "Analyze the method and return a concise evidence-grounded business "
+                + "interpretation using exactly these Markdown chapters:\n"
+                + "## Purpose\n"
+                + "## Business Rules\n"
+                + "## Validations\n"
+                + "## Authorizations\n"
+                + "## Calculations and Formulas\n"
+                + "## Outcome\n"
+                + "## Source Evidence\n"
+                + "## Limitations and Unverified Points\n"
+                + "Use bullet lists under every chapter; use plain text or '-' bullets, "
+                + "not JSON. Write exclusively in English, including headings and "
+                + "chapter contents. State 'No evidence' when a chapter is not supported. "
+                + "Do not invent rules, technology concepts, dependencies or outcomes. "
+                + "Reference only the supplied source and preserve Java/DB2 traceability. "
                 + "SOURCE_FILE=" + candidate.sourceFile()
                 + " DECLARING_TYPE=" + candidate.declaringType()
                 + " METHOD=" + candidate.signature()
@@ -331,7 +583,7 @@ public final class SemanticTriageAndCache {
                                     "model", config.modelName(),
                                     "messages", List.of(
                                             Map.of("role", "system",
-                                                    "content", "Extract evidence-grounded business rules, validations, formulas and outcomes."),
+                                                    "content", "You are a legacy business analyst. Use English exclusively for all instructions and output, follow the requested Markdown chapter structure exactly, return only that analysis, and never invent evidence."),
                                             Map.of("role", "user", "content", prompt)),
                                     "temperature", 0,
                                     "stream", false)),

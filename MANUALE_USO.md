@@ -476,6 +476,15 @@ llama.cpp deve ascoltare su `0.0.0.0`. Un URL non assoluto restituisce HTTP
 400; un endpoint non raggiungibile o non valido restituisce HTTP 502 con il
 dettaglio dell'errore. La verifica è limitata a dieci secondi.
 
+Il prompt richiede al modello una risposta divisa in capitoli Markdown
+(`Scopo`, `Regole di business`, `Validazioni`, `Autorizzazioni`, `Calcoli e
+formule`, `Esito`, `Evidenze nel sorgente`, `Limiti e punti non verificati`).
+La pagina **Semantic AI Output** normalizza anche JSON, Markdown e testo libero
+storico in sezioni leggibili con elenchi puntati. Tutto il traffico verso il
+Nodo 2, inclusi system prompt, prompt utente, nomi dei capitoli e risposta
+persistita, usa esclusivamente l'inglese. La lingua selezionata nell'interfaccia
+traduce le etichette ma non modifica il contenuto grezzo scambiato con l'LLM.
+
 ### Che cosa fa esattamente l'estrazione semantica
 
 La pipeline analizza soltanto metodi Java selezionati da un triage statico:
@@ -512,6 +521,30 @@ per:
 - file Java esatto;
 - metodo esatto;
 - offset e dimensione lotto.
+
+Il selettore **Modulo** mostra, per ogni dominio e modulo di appartenenza,
+tutte le classi Java del package `ejb`, comprese quelle senza metodi
+attualmente candidati al triage semantico. La selezione di una classe
+valorizza automaticamente il relativo **File sorgente esatto**; lo stesso
+campo offre i file EJB del dominio selezionato come autocompletamento
+ricercabile. Le classi del package `ejb` sono incluse nel triage iniziale
+
+Il catalogo iniziale contiene soltanto riepiloghi di dominio e modulo. I file
+Java EJB vengono caricati on demand quando si seleziona il modulo, evitando di
+trasferire o renderizzare migliaia di opzioni durante la scansione di corpus
+grandi. L'elenco **AI CANDIDATES** è paginato a 100 righe e lo scan si ferma
+appena raggiunge il batch richiesto. Le classi del package `ejb` sono incluse nel triage iniziale
+anche quando i metodi hanno complessità bassa o non hanno annotazioni, con
+ragione `EJB_BUSINESS`. Getter, setter, DTO e metodi di solo logging restano
+esclusi. Quando si seleziona un file esatto, **Mostra candidati** elenca i
+relativi metodi come selezione manuale.
+
+Quando si imposta un modulo o un package prefix, l'elenco dei candidati usa
+una selezione manuale completa del relativo ambito: tutte le classi Java e i
+loro metodi business vengono mostrati fino al limite impostato nel campo
+“Candidati per lotto”. I metodi che contengono anche logica applicativa non
+vengono più esclusi se presentano una chiamata di logging; sono esclusi solo
+i metodi realmente costituiti esclusivamente da logging.
 
 È inoltre possibile caricare i candidati del filtro ed eseguire un singolo
 metodo con il relativo pulsante.
@@ -684,8 +717,11 @@ Le relazioni principali sono `CALLS`, `CONTAINS`, `ROUTES_TO`,
 Usare il campo di ricerca per classi, azioni, servizi o tabelle; selezionare un
 nodo per espanderne il vicinato. Il pannello laterale mostra metadati e
 riferimenti sorgente. I caricamenti sono idempotenti e rimuovono nodi/relazioni
-non presenti nella generazione corrente soltanto dopo il completamento del
-nuovo caricamento.
+I caricamenti successivi sono idempotenti e si aggiungono allo stesso grafo
+globale: caricare un secondo repository non elimina nodi e relazioni del primo.
+La vista **Flussi E2E** dispone il percorso dal punto di ingresso
+Struts/Servlet attraverso classi e servizi fino a tabelle DB2 oppure oggetti
+funzione.
 
 Per evitare visualizzazioni troppo dense, la mappa è suddivisa in quattro viste:
 
@@ -905,14 +941,17 @@ delle firme con `trusted=yes`.
 
 ```bash
 chmod +x start-reverse-code.sh
-./start-reverse-code.sh /percorso/assoluto/repository-legacy
+./start-reverse-code.sh \
+  /percorso/assoluto/repository-legacy \
+  /percorso/assoluto/analysis-output
 ```
 
 La directory dei risultati predefinita è `analysis-output/`. È possibile
-modificarla:
+impostarla come secondo argomento oppure tramite `OUTPUT_REPOSITORY`. Il nome
+precedente `ANALYSIS_OUTPUT` resta accettato per retrocompatibilità:
 
 ```bash
-ANALYSIS_OUTPUT=/percorso/output \
+OUTPUT_REPOSITORY=/percorso/output \
   ./start-reverse-code.sh /percorso/repository-legacy
 ```
 
@@ -956,6 +995,20 @@ Durante la navigazione fra le pagine, i campi e i filtri delle pagine già
 visitate mantengono il loro stato fino alla ricarica o alla chiusura della
 scheda. La versione dell'applicazione mostrata nella Executive Dashboard
 proviene dal campo `version` di `legacy-platform-web/package.json`.
+
+Il repository attivo viene selezionato una sola volta dalla barra superiore o
+dal Pipeline Runner. La selezione viene propagata a dashboard, Source Explorer,
+E2E Flow, Business Rules, DB2, EJB, Semantic Output, DDD, documentazione e RAG.
+Il frontend rileva periodicamente i nuovi repository montati; cambiando
+repository vengono cancellati i filtri e i risultati dipendenti dal repository
+precedente.
+
+La lingua dell'interfaccia può essere cambiata in ogni pagina dalla barra
+superiore (`Italiano` / `English`). La preferenza viene conservata nella
+sessione browser e si applica anche alle pagine già aperte. I cataloghi sono
+separati in `legacy-platform-web/src/i18n/messages_it.json` e
+`legacy-platform-web/src/i18n/messages_en.json`; le due risorse usano le
+stesse chiavi per evitare traduzioni mancanti.
 
 1. aprire `http://localhost:5173`;
 2. selezionare **Pipeline Runner**;

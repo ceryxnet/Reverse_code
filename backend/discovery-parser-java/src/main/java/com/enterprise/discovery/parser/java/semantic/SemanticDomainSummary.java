@@ -8,5 +8,6 @@ public record SemanticDomainSummary(
         String module,
         long candidates,
         Map<String, Long> triageReasons,
-        List<String> packages) {
+        List<String> packages,
+        List<SemanticJavaSourceSummary> javaSources) {
 }
