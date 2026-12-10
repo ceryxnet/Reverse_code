@@ -999,12 +999,17 @@ Su Windows, con Neo4j e PostgreSQL locali avviati:
 
 Passare `-Neo4jPassword` se la password Neo4j era stata specificata
 all'avvio e non è presente nei file di configurazione; `-Yes` salta la conferma.
+Lo script verifica se Neo4j risponde; se non è attivo e trova l'installazione
+locale in `.runtime/`, avvia il server e attende che sia pronto. Se non riesce
+ad avviarlo o la connessione è remota, mostra un errore esplicito.
 
-La variante senza Docker richiede `psql` e `cypher-shell` disponibili nel `PATH`
-e usa le configurazioni PostgreSQL e Neo4j definite in `.env` (su Windows legge
-anche `backend/.env`, che ha precedenza). Se la configurazione contiene un
-hostname Neo4j di Compose (`neo4j` o `host.docker.internal`), viene sostituito
-con `localhost`. Fermare manualmente il backend locale prima del reset; lo script
+La variante Bash richiede `psql` e `cypher-shell` nel `PATH`. La variante
+PowerShell usa Java e il driver PostgreSQL JDBC già presente nella cache Maven,
+senza richiedere `psql`; entrambe richiedono `cypher-shell`. Le configurazioni
+PostgreSQL e Neo4j sono lette da `.env` (su Windows viene letto anche
+`backend/.env`, che ha precedenza). Se la configurazione contiene un hostname
+Neo4j di Compose (`neo4j` o `host.docker.internal`), viene sostituito con
+`localhost`. Fermare manualmente il backend locale prima del reset; lo script
 non arresta né riavvia processi applicativi. Nessuna delle due varianti elimina
 i file del database Neo4j: i nodi e le relazioni vengono cancellati tramite
 Cypher, lasciando intatti i dati interni e lo schema del database.
