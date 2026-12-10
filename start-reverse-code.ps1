@@ -194,6 +194,12 @@ if (-not (Test-Path $neo4jHome)) {
         Invoke-WebRequest "https://dist.neo4j.org/neo4j-community-$Neo4jVersion-windows.zip" -OutFile $neo4jZip
     }
     Expand-Archive $neo4jZip -DestinationPath $runtime
+}
+
+$neo4jSystemDatabase = Join-Path $neo4jHome "data\databases\system"
+$neo4jInitialAuthFile = Join-Path $neo4jHome "data\dbms\auth.ini"
+if (-not (Test-Path $neo4jSystemDatabase) -and
+    -not (Test-Path $neo4jInitialAuthFile)) {
     & (Join-Path $neo4jHome "bin\neo4j-admin.bat") dbms set-initial-password $Neo4jPassword
     if ($LASTEXITCODE -ne 0) {
         throw "Impostazione della password iniziale Neo4j fallita. Controllare Java e i log dell'installer Neo4j."

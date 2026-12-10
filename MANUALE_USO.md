@@ -1047,7 +1047,8 @@ POSTGRES_PASSWORD=password-applicazione
 ```
 
 Neo4j conserva la password nel proprio database e `set-initial-password` viene
-usato solo alla prima inizializzazione. Se il database Neo4j esiste già, passare
+usato solo alla prima inizializzazione. Il launcher imposta la password quando
+il database `system` non esiste ancora. Se il database Neo4j esiste già, passare
 con `-Neo4jPassword` la password già configurata; cambiarla nell'avvio dello
 script non modifica automaticamente le credenziali persistenti.
 
