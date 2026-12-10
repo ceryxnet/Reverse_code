@@ -984,6 +984,31 @@ un'esecuzione automatica non interattiva:
 ./reset-reverse-code.sh /percorso/assoluto/analysis-output --yes
 ```
 
+Per l'esecuzione senza Docker, usare la variante che si collega al Neo4j locale
+tramite `cypher-shell` (di default `bolt://localhost:7687`):
+
+```bash
+./reset-reverse-code-NODocker.sh /percorso/assoluto/analysis-output
+```
+
+Su Windows, con Neo4j e PostgreSQL locali avviati:
+
+```powershell
+.\reset-reverse-code-NODocker.ps1 "C:\percorso\analysis-output"
+```
+
+Passare `-Neo4jPassword` se la password Neo4j era stata specificata
+all'avvio e non è presente nei file di configurazione; `-Yes` salta la conferma.
+
+La variante senza Docker richiede `psql` e `cypher-shell` disponibili nel `PATH`
+e usa le configurazioni PostgreSQL e Neo4j definite in `.env` (su Windows legge
+anche `backend/.env`, che ha precedenza). Se la configurazione contiene un
+hostname Neo4j di Compose (`neo4j` o `host.docker.internal`), viene sostituito
+con `localhost`. Fermare manualmente il backend locale prima del reset; lo script
+non arresta né riavvia processi applicativi. Nessuna delle due varianti elimina
+i file del database Neo4j: i nodi e le relazioni vengono cancellati tramite
+Cypher, lasciando intatti i dati interni e lo schema del database.
+
 La Executive Dashboard aggiorna le statistiche quando viene riaperta dopo
 una pipeline. Il totale comprende i record JSONL con un tipo riconosciuto;
 le evidenze sorgente sono calcolate sui primi 500 record. La prima lettura
