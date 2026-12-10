@@ -958,6 +958,32 @@ OUTPUT_REPOSITORY=/percorso/output \
 Lo script termina correttamente solo dopo aver verificato che
 `http://localhost:8081/api/system/status` sia raggiungibile.
 
+### Reinizializzazione completa
+
+Per azzerare tutti i risultati prima di ripetere l'analisi dei repository:
+
+```bash
+chmod +x reset-reverse-code.sh
+./reset-reverse-code.sh /percorso/assoluto/analysis-output
+```
+
+Lo script richiede la conferma testuale `yes` e:
+
+- elimina tutti i file `.jsonl` presenti nella directory output;
+- elimina nodi e relazioni Neo4j a batch, evitando limiti di memoria della
+  singola transazione;
+- svuota tutte le tabelle applicative PostgreSQL, mantenendo schema, indici,
+  vincoli, oggetti sequenza ed estensione `pgvector`; le identity vengono
+  riportate al valore iniziale;
+- riavvia il backend se era attivo.
+
+I repository sorgente e le directory dei risultati non vengono rimossi. Per
+un'esecuzione automatica non interattiva:
+
+```bash
+./reset-reverse-code.sh /percorso/assoluto/analysis-output --yes
+```
+
 La Executive Dashboard aggiorna le statistiche quando viene riaperta dopo
 una pipeline. Il totale comprende i record JSONL con un tipo riconosciuto;
 le evidenze sorgente sono calcolate sui primi 500 record. La prima lettura
