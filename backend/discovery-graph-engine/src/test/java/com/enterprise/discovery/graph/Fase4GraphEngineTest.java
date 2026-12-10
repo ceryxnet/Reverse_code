@@ -22,4 +22,15 @@ class Fase4GraphEngineTest {
         assertTrue(catalog.get("hotspot-methods").contains("fanOut"));
         assertEquals(3, catalog.size());
     }
+
+    @Test
+    void removesLegacyGlobalKeyConstraintsBeforeApplyingRepositoryScopedOnes() {
+        assertTrue(Neo4jConstraintCatalog.legacyKeyConstraints()
+                .contains("DROP CONSTRAINT class_key IF EXISTS"));
+        assertTrue(Neo4jConstraintCatalog.legacyKeyConstraints()
+                .contains("DROP CONSTRAINT db2table_key IF EXISTS"));
+        assertTrue(Neo4jConstraintCatalog.constraints().stream()
+                .anyMatch(constraint -> constraint.contains(
+                        "FOR (n:Class) REQUIRE (n.repository, n.key) IS UNIQUE")));
+    }
 }

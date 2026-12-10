@@ -85,13 +85,23 @@ public final class Neo4jGraphLoader {
 
     private void loadNodeBatch(Session session, String label,
                                List<Map<String, Object>> batch) {
-        session.executeWrite(tx -> tx.run(
-                "UNWIND $batch AS row "
-                        + "MERGE (n:" + label
-                        + " {repository: row.properties.repository, key: row.key}) "
-                        + "SET n += row.properties "
-                        + "RETURN count(n)",
-                Map.of("batch", batch)).consume());
+        session.executeWrite(tx -> {
+            tx.run("UNWIND $batch AS row "
+                            + "MATCH (legacy:" + label + " {key: row.key}) "
+                            + "WHERE legacy.repository IS NULL "
+                            + "AND NOT EXISTS { MATCH (current:" + label
+                            + " {repository: row.properties.repository, key: row.key}) } "
+                            + "SET legacy.repository = row.properties.repository, "
+                            + "legacy.loadGeneration = row.properties.loadGeneration",
+                    Map.of("batch", batch)).consume();
+            tx.run("UNWIND $batch AS row "
+                            + "MERGE (n:" + label
+                            + " {repository: row.properties.repository, key: row.key}) "
+                            + "SET n += row.properties "
+                            + "RETURN count(n)",
+                    Map.of("batch", batch)).consume();
+            return null;
+        });
     }
 
     private long loadRelationships(Session session, Path path,
@@ -164,6 +174,9 @@ public final class Neo4jGraphLoader {
 
     private void applyConstraints(Session session) {
         session.executeWrite(tx -> {
+            for (String constraint : Neo4jConstraintCatalog.legacyKeyConstraints()) {
+                tx.run(constraint).consume();
+            }
             for (String constraint : Neo4jConstraintCatalog.constraints()) {
                 tx.run(constraint).consume();
             }

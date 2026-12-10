@@ -55,6 +55,42 @@ public final class Neo4jConstraintCatalog {
                 "CREATE CONSTRAINT objectfunction_repo_key IF NOT EXISTS FOR (n:ObjectFunction) REQUIRE (n.repository, n.key) IS UNIQUE");
     }
 
+    public static List<String> legacyKeyConstraints() {
+        return List.of(
+                "DROP CONSTRAINT businessprocess_key IF EXISTS",
+                "DROP CONSTRAINT businessrule_key IF EXISTS",
+                "DROP CONSTRAINT class_key IF EXISTS",
+                "DROP CONSTRAINT dao_key IF EXISTS",
+                "DROP CONSTRAINT db2column_key IF EXISTS",
+                "DROP CONSTRAINT db2object_key IF EXISTS",
+                "DROP CONSTRAINT db2procedure_key IF EXISTS",
+                "DROP CONSTRAINT db2table_key IF EXISTS",
+                "DROP CONSTRAINT db2trigger_key IF EXISTS",
+                "DROP CONSTRAINT e2eflow_key IF EXISTS",
+                "DROP CONSTRAINT ejb_key IF EXISTS",
+                "DROP CONSTRAINT ejbbean_key IF EXISTS",
+                "DROP CONSTRAINT endtoendflow_key IF EXISTS",
+                "DROP CONSTRAINT formbean_key IF EXISTS",
+                "DROP CONSTRAINT interface_key IF EXISTS",
+                "DROP CONSTRAINT jsp_key IF EXISTS",
+                "DROP CONSTRAINT method_key IF EXISTS",
+                "DROP CONSTRAINT moduleear_key IF EXISTS",
+                "DROP CONSTRAINT objectfunction_key IF EXISTS",
+                "DROP CONSTRAINT package_key IF EXISTS",
+                "DROP CONSTRAINT screen_key IF EXISTS",
+                "DROP CONSTRAINT servlet_key IF EXISTS",
+                "DROP CONSTRAINT sourceevidence_key IF EXISTS",
+                "DROP CONSTRAINT springbean_key IF EXISTS",
+                "DROP CONSTRAINT sqlquery_key IF EXISTS",
+                "DROP CONSTRAINT struts_action_key IF EXISTS",
+                "DROP CONSTRAINT source_evidence_key IF EXISTS",
+                "DROP CONSTRAINT db2_table_key IF EXISTS",
+                "DROP CONSTRAINT action_key IF EXISTS",
+                "DROP CONSTRAINT flow_key IF EXISTS",
+                "DROP CONSTRAINT business_rule_key IF EXISTS",
+                "DROP CONSTRAINT business_process_key IF EXISTS");
+    }
+
     public static boolean allowedLabel(String label) {
         return LABELS.contains(label)
                 || LABELS_WITH_OBJECT_FUNCTIONS.contains(label);
