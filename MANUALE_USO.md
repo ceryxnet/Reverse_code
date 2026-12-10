@@ -984,6 +984,15 @@ un'esecuzione automatica non interattiva:
 ./reset-reverse-code.sh /percorso/assoluto/analysis-output --yes
 ```
 
+Su macOS usare `reset-reverse-code-MacOS`: le query PostgreSQL vengono
+eseguite via JDBC, senza richiedere `psql`, usando il driver incluso nel backend
+e un container Java sulla stessa rete Docker. Configurare
+`POSTGRES_JDBC_URL`, `POSTGRES_USER` e `POSTGRES_PASSWORD` in `.env`.
+
+```bash
+./reset-reverse-code-MacOS.sh /percorso/assoluto/analysis-output
+```
+
 La Executive Dashboard aggiorna le statistiche quando viene riaperta dopo
 una pipeline. Il totale comprende i record JSONL con un tipo riconosciuto;
 le evidenze sorgente sono calcolate sui primi 500 record. La prima lettura
