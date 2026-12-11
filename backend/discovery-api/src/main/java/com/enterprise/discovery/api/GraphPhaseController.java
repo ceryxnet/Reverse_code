@@ -28,7 +28,7 @@ public class GraphPhaseController {
     @Value("${NEO4J_USERNAME:neo4j}")
     private String neo4jUsername;
 
-    @Value("${NEO4J_PASSWORD:neo4j}")
+    @Value("${NEO4J_PASSWORD:change-me}")
     private String neo4jPassword;
 
     @GetMapping("/analytics")

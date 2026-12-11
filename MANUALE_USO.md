@@ -16,7 +16,7 @@ La piattaforma è composta da:
 |---|---|---:|
 | Frontend web | React, Vite, Nginx | `5173` |
 | API e pipeline | Java 25, Spring Boot 3 | `8081` |
-| PostgreSQL/pgvector | PostgreSQL locale | `5432` |
+| PostgreSQL/pgvector | PostgreSQL locale (Linux) / server esistente (Windows) | `5432` |
 | Neo4j | Neo4j 5 Community | `7474`/`7687` |
 | Nodo AI opzionale | Ollama/llama.cpp compatibile | `11434` |
 
@@ -48,7 +48,7 @@ Installare:
 1. JDK 25;
 2. Maven 3.9 o successivo;
 3. Node.js e npm;
-4. PostgreSQL locale con pgvector e Docker per Neo4j, oppure servizi equivalenti già disponibili.
+4. PostgreSQL raggiungibile con pgvector e Docker per Neo4j, oppure servizi equivalenti già disponibili.
 
 Verifica:
 
@@ -984,6 +984,35 @@ un'esecuzione automatica non interattiva:
 ./reset-reverse-code.sh /percorso/assoluto/analysis-output --yes
 ```
 
+Per l'esecuzione senza Docker, usare la variante che si collega al Neo4j locale
+tramite `cypher-shell` (di default `bolt://localhost:7687`):
+
+```bash
+./reset-reverse-code-NODocker.sh /percorso/assoluto/analysis-output
+```
+
+Su Windows, con Neo4j e PostgreSQL locali avviati:
+
+```powershell
+.\reset-reverse-code-NODocker.ps1 "C:\percorso\analysis-output"
+```
+
+Passare `-Neo4jPassword` se la password Neo4j era stata specificata
+all'avvio e non è presente nei file di configurazione; `-Yes` salta la conferma.
+Lo script verifica se Neo4j risponde; se non è attivo e trova l'installazione
+locale in `.runtime/`, avvia il server e attende che sia pronto. Se non riesce
+ad avviarlo o la connessione è remota, mostra un errore esplicito.
+
+La variante Bash richiede `psql` e `cypher-shell` nel `PATH`. La variante
+PowerShell usa Java e il driver PostgreSQL JDBC già presente nella cache Maven,
+senza richiedere `psql`; entrambe richiedono `cypher-shell`. Le configurazioni PostgreSQL e Neo4j sono lette da `backend/.env` su Windows.
+Su Linux continuano a essere lette da `.env`. Se la configurazione contiene un
+hostname Neo4j di Compose (`neo4j` o `host.docker.internal`), viene sostituito
+con `localhost`. Fermare manualmente il backend locale prima del reset; lo script
+non arresta né riavvia processi applicativi. Nessuna delle due varianti elimina
+i file del database Neo4j: i nodi e le relazioni vengono cancellati tramite
+Cypher, lasciando intatti i dati interni e lo schema del database.
+
 La Executive Dashboard aggiorna le statistiche quando viene riaperta dopo
 una pipeline. Il totale comprende i record JSONL con un tipo riconosciuto;
 le evidenze sorgente sono calcolate sui primi 500 record. La prima lettura
@@ -991,29 +1020,66 @@ può richiedere più tempo per artefatti di grandi dimensioni.
 
 ### Windows
 
-Lo script PowerShell configura l'applicazione **localmente**, senza Docker.
-Verifica o installa Java 25, Maven, Node.js e PostgreSQL; scarica inoltre
-Neo4j Community nel percorso `.runtime/`.
+Lo script PowerShell si collega a un server PostgreSQL già esistente, locale
+oppure remoto; non installa, avvia o modifica il server, né crea utenti o
+database. Il database deve essere già creato, avere pgvector installato e
+abilitato, e l'utente configurato deve poter eseguire le migrazioni Flyway.
+È richiesto `psql.exe` (PostgreSQL Command Line Tools) sul PATH. Verifica o
+installa Java 25, Maven e Node.js, scarica Neo4j Community nel percorso
+`.runtime/` e avvia backend, frontend e Neo4j come processi locali. Docker
+Desktop non è necessario per questo avvio.
 
 Eseguire PowerShell dalla radice del progetto:
 
 ```powershell
+Copy-Item backend/.env.example backend/.env
+notepad backend/.env
+```
+
+Impostare in `backend/.env` l'URL JDBC, l'utente e la password del server
+PostgreSQL esistente:
+
+```dotenv
+POSTGRES_JDBC_URL=jdbc:postgresql://localhost:5432/legacy_discovery
+POSTGRES_USER=legacy
+POSTGRES_PASSWORD=password-applicazione
+```
+
+Poi avviare il launcher:
+
+```powershell
 .\start-reverse-code.ps1 `
   -SourceRepository "C:\legacy\repository" `
-  -PostgresAdminPassword "password-amministratore-postgres" `
-  -PostgresAppPassword "password-applicazione"
+  -Neo4jPassword "password-neo4j"
 ```
 
 Il launcher:
 
-1. crea l'utente `legacy` e il database `legacy_discovery`;
+1. verifica la connessione al server PostgreSQL configurato e che pgvector sia
+   abilitato nel database;
 2. imposta la password iniziale di Neo4j;
-3. compila il backend e il frontend;
+3. compila backend e frontend solo se gli artefatti mancano o i sorgenti sono
+   più recenti; reinstalla le dipendenze npm solo se mancano o i manifest sono
+   cambiati;
 4. avvia Neo4j, Spring Boot e Vite come processi locali;
 5. attende la disponibilità dell'API.
 
 Sono necessari `winget`, App Installer e i permessi richiesti dagli installer
-dei pacchetti.
+dei pacchetti Java, Node.js e Neo4j. Per collegarsi a un server remoto o
+modificare database e credenziali, aggiornare `POSTGRES_JDBC_URL`,
+`POSTGRES_USER` e `POSTGRES_PASSWORD` in `backend/.env`, ad esempio:
+
+```dotenv
+POSTGRES_JDBC_URL=jdbc:postgresql://db.example.local:5432/legacy_discovery
+POSTGRES_USER=legacy
+POSTGRES_PASSWORD=password-applicazione
+```
+
+Neo4j conserva la password nel proprio database e `set-initial-password` viene
+usato solo alla prima inizializzazione. Il launcher imposta la password quando
+il database `system` non esiste ancora. Se il database Neo4j esiste già, passare
+con `-Neo4jPassword` la password già configurata; cambiarla nell'avvio dello
+script non modifica automaticamente le credenziali persistenti.
 
 ### Avviare le pipeline dal browser
 

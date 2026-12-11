@@ -765,7 +765,7 @@ function graphNodeName(node: GraphNodeView): string {
 
 function KnowledgeGraph({ repository }: { repository: string }) {
   const [query, setQuery] = useState('')
-  const [label, setLabel] = useState('StrutsAction')
+  const [label, setLabel] = useState('')
   const [summary, setSummary] = useState<GraphSummary | null>(null)
   const [graph, setGraph] = useState<GraphResult>({ nodes: [], relationships: [] })
   const [selected, setSelected] = useState<GraphNodeView | null>(null)
@@ -776,7 +776,7 @@ function KnowledgeGraph({ repository }: { repository: string }) {
   const [graphOffset, setGraphOffset] = useState(0)
 
   const defaultLabel = (nextLayer: GraphLayer) => {
-    if (nextLayer === 'architecture') return 'StrutsAction'
+    if (nextLayer === 'architecture') return ''
     if (nextLayer === 'flows') return 'EndToEndFlow'
     if (nextLayer === 'code') return 'Class'
     if (nextLayer === 'data') return 'DB2Table'
@@ -856,7 +856,7 @@ function KnowledgeGraph({ repository }: { repository: string }) {
         `/phase4/graph/summary?repository=${encodeURIComponent(repository)}`
       ),
       getJson<GraphResult>(
-        `/phase4/graph/explore?repository=${encodeURIComponent(repository)}&label=StrutsAction&limit=12`
+        `/phase4/graph/explore?repository=${encodeURIComponent(repository)}&limit=12`
       )
     ]).then(([graphSummary, initialGraph]) => {
       setSummary(graphSummary)
