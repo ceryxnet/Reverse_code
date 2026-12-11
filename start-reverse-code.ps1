@@ -4,7 +4,7 @@ param(
     [string]$SourceRepository,
 
     [string]$AnalysisOutput = (Join-Path $PSScriptRoot "analysis-output"),
-    [string]$Neo4jPassword = "change-me",
+    [string]$Neo4jPassword,
     [string]$Neo4jVersion = "5.26.12"
 )
 
@@ -161,7 +161,17 @@ $backendEnvPath = Join-Path $backendRoot ".env"
 if (-not (Test-Path -LiteralPath $backendEnvPath)) {
     throw "File backend/.env non trovato. Copiare backend/.env.example in backend/.env e configurare le credenziali PostgreSQL."
 }
-$postgres = Get-PostgresConfiguration (Read-DotEnv $backendEnvPath)
+$backendValues = Read-DotEnv $backendEnvPath
+$postgres = Get-PostgresConfiguration $backendValues
+
+$neo4jPassword = if (-not [string]::IsNullOrWhiteSpace($Neo4jPassword)) {
+    $Neo4jPassword
+} elseif ($backendValues.ContainsKey("NEO4J_PASSWORD") -and
+    -not [string]::IsNullOrWhiteSpace($backendValues["NEO4J_PASSWORD"])) {
+    $backendValues["NEO4J_PASSWORD"]
+} else {
+    "change-me"
+}
 
 Assert-Command "java" "EclipseAdoptium.Temurin.25.JDK"
 Assert-Command "node" "OpenJS.NodeJS.LTS"
@@ -200,7 +210,7 @@ $neo4jSystemDatabase = Join-Path $neo4jHome "data\databases\system"
 $neo4jInitialAuthFile = Join-Path $neo4jHome "data\dbms\auth.ini"
 if (-not (Test-Path $neo4jSystemDatabase) -and
     -not (Test-Path $neo4jInitialAuthFile)) {
-    & (Join-Path $neo4jHome "bin\neo4j-admin.bat") dbms set-initial-password $Neo4jPassword
+    & (Join-Path $neo4jHome "bin\neo4j-admin.bat") dbms set-initial-password $neo4jPassword
     if ($LASTEXITCODE -ne 0) {
         throw "Impostazione della password iniziale Neo4j fallita. Controllare Java e i log dell'installer Neo4j."
     }
@@ -209,12 +219,19 @@ if (-not (Test-Path $neo4jSystemDatabase) -and
 $env:POSTGRES_JDBC_URL = $postgres.JdbcUrl
 $env:POSTGRES_USER = $postgres.User
 $env:POSTGRES_PASSWORD = $postgres.Password
-$env:NEO4J_URI = "bolt://localhost:7687"
-$env:NEO4J_USERNAME = "neo4j"
-$env:NEO4J_PASSWORD = $Neo4jPassword
+$env:NEO4J_URI = if ($backendValues["NEO4J_URI"]) { $backendValues["NEO4J_URI"] } else { "bolt://localhost:7687" }
+$env:NEO4J_USERNAME = if ($backendValues["NEO4J_USERNAME"]) { $backendValues["NEO4J_USERNAME"] } else { "neo4j" }
+$env:NEO4J_PASSWORD = $neo4jPassword
 $env:RAG_INPUT_DIRECTORY = $outputPath
-$env:DISCOVERY_API_PORT = "8081"
+$env:DISCOVERY_API_PORT = if ($backendValues["DISCOVERY_API_PORT"]) { $backendValues["DISCOVERY_API_PORT"] } else { "8081" }
 $env:SOURCE_REPOSITORY = $sourcePath
+$env:AI_NODE_URL = if ($backendValues["AI_NODE_URL"]) { $backendValues["AI_NODE_URL"] } else { "http://127.0.0.1:11434" }
+$env:AI_MODEL = if ($backendValues["AI_MODEL"]) { $backendValues["AI_MODEL"] } else { "qwen2.5-coder:7b-instruct" }
+$env:AI_TIMEOUT_SECONDS = if ($backendValues["AI_TIMEOUT_SECONDS"]) { $backendValues["AI_TIMEOUT_SECONDS"] } else { "300" }
+$env:AI_RETRY_MAX_ATTEMPTS = if ($backendValues["AI_RETRY_MAX_ATTEMPTS"]) { $backendValues["AI_RETRY_MAX_ATTEMPTS"] } else { "5" }
+$env:EMBEDDING_NODE_URL = if ($backendValues["EMBEDDING_NODE_URL"]) { $backendValues["EMBEDDING_NODE_URL"] } else { "" }
+$env:EMBEDDING_MODEL = if ($backendValues["EMBEDDING_MODEL"]) { $backendValues["EMBEDDING_MODEL"] } else { "" }
+$env:RERANK_MODEL = if ($backendValues["RERANK_MODEL"]) { $backendValues["RERANK_MODEL"] } else { "" }
 $psqlPath = (Get-Command "psql.exe" -ErrorAction SilentlyContinue).Source
 if (-not $psqlPath) {
     $postgresInstallRoot = Join-Path $env:ProgramFiles "PostgreSQL"

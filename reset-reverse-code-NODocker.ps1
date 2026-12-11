@@ -166,13 +166,9 @@ function Ensure-Neo4jRunning {
 }
 
 $config = @{}
-foreach ($configPath in @(
-    (Join-Path $PSScriptRoot ".env"),
-    (Join-Path $PSScriptRoot "backend\.env")
-)) {
-    foreach ($entry in (Read-DotEnv $configPath).GetEnumerator()) {
-        $config[$entry.Key] = $entry.Value
-    }
+$configPath = Join-Path $PSScriptRoot "backend\.env"
+foreach ($entry in (Read-DotEnv $configPath).GetEnumerator()) {
+    $config[$entry.Key] = $entry.Value
 }
 
 $outputPath = [System.IO.Path]::GetFullPath($OutputRepository)
