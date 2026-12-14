@@ -6,8 +6,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:8081',
-      '/phase4': 'http://localhost:8081'
+      '/api': 'http://127.0.0.1:8081',
+      '/phase4': 'http://127.0.0.1:8081'
     }
   }
 })

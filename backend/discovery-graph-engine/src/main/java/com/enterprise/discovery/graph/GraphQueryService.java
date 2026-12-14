@@ -25,7 +25,7 @@ public final class GraphQueryService implements DisposableBean {
     public GraphQueryService(
             @Value("${NEO4J_URI:bolt://localhost:7687}") String uri,
             @Value("${NEO4J_USERNAME:neo4j}") String username,
-            @Value("${NEO4J_PASSWORD:neo4j}") String password) {
+            @Value("${NEO4J_PASSWORD:change-me}") String password) {
         this.driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password));
     }
 

@@ -29,9 +29,12 @@ cp .env.example .env
   /percorso/assoluto/analysis-output
 ```
 
-The launcher installs/configures PostgreSQL and pgvector locally. Docker runs
-only the backend, frontend and Neo4j. To start the containers after the local
-database is already configured:
+The Linux launcher installs/configures PostgreSQL and pgvector locally. On
+Windows, the PowerShell launcher connects to an existing PostgreSQL server
+(local or remote) with pgvector and starts the backend, frontend and Neo4j
+locally. Configure the connection in `backend/.env`, copying
+`backend/.env.example` as a starting point.
+To start the Linux containers after the local database is already configured:
 
 ```bash
 docker compose up -d neo4j
