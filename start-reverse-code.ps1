@@ -1,12 +1,45 @@
 [CmdletBinding()]
+#param(
+#    [Parameter(Mandatory = $false)]
+#    [string]$SourceRepository = "C:\Basket\AZURE",
+#
+#    [Parameter(Mandatory = $true)]
+#    [string]$AnalysisOutput = (Join-Path $PSScriptRoot "analysis-output"),
+#    [string]$Neo4jPassword,
+#    [string]$Neo4jVersion = "5.26.12"
+#)
+#
 param(
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $false)]
     [string]$SourceRepository,
 
-    [string]$AnalysisOutput = (Join-Path $PSScriptRoot "analysis-output"),
+    [Parameter(Mandatory = $false)]
+    [string]$AnalysisOutput,
+
     [string]$Neo4jPassword,
     [string]$Neo4jVersion = "5.26.12"
 )
+
+$DefaultSource = "C:\Basket\AZURE"
+$Defaultdest = "C:\Basket\RM\OUT_DISCOVERY"
+
+if ([string]::IsNullOrWhiteSpace($SourceRepository)) {
+    $InputUtente = Read-Host "SourceRepository (press enter to use '$DefaultSource')"
+    if ([string]::IsNullOrWhiteSpace($InputUtente)) {
+        $SourceRepository = $DefaultSource
+    } else {
+        $SourceRepository = $InputUtente
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($AnalysisOutput)) {
+    $InputUtente = Read-Host "AnalysisOutput (press enter to use '$Defaultdest')"
+    if ([string]::IsNullOrWhiteSpace($InputUtente)) {
+        $AnalysisOutput = $Defaultdest
+    } else {
+        $AnalysisOutput = $InputUtente
+    }
+}
 
 $ErrorActionPreference = "Stop"
 
