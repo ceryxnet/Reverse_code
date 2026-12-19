@@ -10,7 +10,8 @@ import java.util.TreeSet;
 public enum AiNodeProvider {
     OLLAMA("ollama"),
     LMSTUDIO("lmstudio"),
-    LLAMACPP("llamacpp");
+    LLAMACPP("llamacpp"),
+    OPENAI("openai");
 
     private final String value;
 
@@ -30,7 +31,7 @@ public enum AiNodeProvider {
         }
         throw new IllegalArgumentException(
                 "Unsupported AI provider '" + value
-                        + "'. Expected ollama, lmstudio or llamacpp.");
+                        + "'. Expected ollama, lmstudio, llamacpp or openai.");
     }
 
     public static String normalizeBaseUrl(String baseUrl) {

@@ -51,6 +51,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -337,6 +338,7 @@ public class PipelineController {
             @RequestParam(defaultValue = "http://127.0.0.1:11434") String aiNodeUrl,
             @RequestParam(defaultValue = "ollama") String provider,
             @RequestParam String modelName,
+            @RequestHeader(name = "X-AI-API-Key", defaultValue = "") String apiKey,
             @RequestParam(defaultValue = "") String domain,
             @RequestParam(defaultValue = "") String module,
             @RequestParam(defaultValue = "") String packagePrefix,
@@ -351,6 +353,7 @@ public class PipelineController {
                 normalizeAiNodeUrl(aiNodeUrl),
                 provider,
                 modelName,
+                apiKey,
                 new SemanticExtractionScope(domain, module, packagePrefix,
                         triageReason, sourceFile, methodName, line, offset, limit));
     }
@@ -358,7 +361,8 @@ public class PipelineController {
     @GetMapping("/semantic-models")
     public List<String> semanticModels(
             @RequestParam String aiNodeUrl,
-            @RequestParam(defaultValue = "ollama") String provider)
+            @RequestParam(defaultValue = "ollama") String provider,
+            @RequestHeader(name = "X-AI-API-Key", defaultValue = "") String apiKey)
             throws IOException, InterruptedException {
         String configuredUrl = normalizeAiNodeUrl(aiNodeUrl);
         AiNodeProvider aiProvider;
@@ -375,10 +379,13 @@ public class PipelineController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "URL Nodo AI non valido: " + aiNodeUrl, exception);
         }
-        HttpRequest request = HttpRequest.newBuilder(endpoint)
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(endpoint)
                         .timeout(Duration.ofSeconds(10))
-                        .GET()
-                        .build();
+                        .GET();
+        if (!apiKey.isBlank()) {
+            requestBuilder.header("Authorization", "Bearer " + apiKey.trim());
+        }
+        HttpRequest request = requestBuilder.build();
         HttpClient client = HttpClient.newBuilder()
                         .connectTimeout(Duration.ofSeconds(10))
                         .build();

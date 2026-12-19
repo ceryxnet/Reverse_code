@@ -81,11 +81,18 @@ class SemanticTriageAndCacheTest {
                     }
                 }
                 """, StandardCharsets.UTF_8);
+        java.util.concurrent.atomic.AtomicReference<String> modelsAuthorization =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> chatAuthorization =
+                new java.util.concurrent.atomic.AtomicReference<>();
         HttpServer server = HttpServer.create(
                 new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/v1/models", exchange ->
-                respond(exchange, 200, "{\"data\":[{\"id\":\"local-model\"}]}"));
+        server.createContext("/v1/models", exchange -> {
+            modelsAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, 200, "{\"data\":[{\"id\":\"local-model\"}]}");
+        });
         server.createContext("/v1/chat/completions", exchange -> {
+            chatAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             String request = new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8);
             assertTrue(request.contains("\"stream\":false"));
@@ -97,8 +104,9 @@ class SemanticTriageAndCacheTest {
         try {
             SemanticExtractionConfig config = new SemanticExtractionConfig(
                     "http://127.0.0.1:" + server.getAddress().getPort() + "/",
-                    AiNodeProvider.LMSTUDIO, "local-model",
-                    Duration.ofSeconds(2), 1, 12000, 3, Duration.ofSeconds(1));
+                    AiNodeProvider.OPENAI, "local-model",
+                    Duration.ofSeconds(2), 1, 12000, 3, Duration.ofSeconds(1),
+                    "test-api-key");
 
             java.util.concurrent.atomic.AtomicLong total =
                     new java.util.concurrent.atomic.AtomicLong();
@@ -113,6 +121,8 @@ class SemanticTriageAndCacheTest {
             assertEquals(1, summary.inferenceCalls());
             assertEquals(0, summary.failures());
             assertEquals(1, total.get());
+            assertEquals("Bearer test-api-key", modelsAuthorization.get());
+            assertEquals("Bearer test-api-key", chatAuthorization.get());
             assertEquals(1, progress.get());
         } finally {
             server.stop(0);

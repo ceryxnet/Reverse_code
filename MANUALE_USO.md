@@ -431,12 +431,16 @@ Il caricamento usa `MERGE`, quindi le riesecuzioni sono pensate per essere idemp
 ### 7.7 Estrazione semantica con nodo AI
 
 Il nodo AI è opzionale per le fasi precedenti, ma necessario per questa fase.
-La sezione **SETUP AI** del Pipeline Runner supporta Ollama, LM Studio e
-llama.cpp. Le URL predefinite sono rispettivamente
+La sezione **SETUP AI** del Pipeline Runner supporta Ollama, LM Studio, llama.cpp
+e il provider remoto OpenAI compatibile. Le URL predefinite sono rispettivamente
 `http://host.docker.internal:11434`, `http://host.docker.internal:1234` e
-`http://host.docker.internal:8080`. Se il server gira sull'host e il backend
-in Docker, usare `host.docker.internal`: `127.0.0.1` nel container identifica
-il container stesso. Verificare prima la disponibilità:
+`http://host.docker.internal:8080`; per OpenAI è `https://api.openai.com`.
+Per il provider remoto selezionare **OpenAI (remoto)** e inserire la API key
+nel campo **API key**: viene inviata come Bearer token e mantenuta solo in
+memoria nella pagina, non in `sessionStorage` o negli URL. Usare l'URL base del
+servizio OpenAI compatibile (senza `/v1`). Se il server gira sull'host e il
+backend in Docker, usare `host.docker.internal`: `127.0.0.1` nel container
+identifica il container stesso. Verificare prima la disponibilità:
 
 ```bash
 # Ollama
@@ -470,8 +474,9 @@ La fase:
 - salva le risposte riuscite nella cache SHA-256.
 
 Prima del triage viene verificato `/api/tags` per Ollama oppure `/v1/models`
-per LM Studio e llama.cpp. L'inferenza usa `/v1/chat/completions` per tutti i
-provider. LM Studio deve avere "Serve on Local Network" abilitato; un server
+per LM Studio, llama.cpp e OpenAI. L'inferenza usa `/v1/chat/completions` per
+tutti i provider; quando è configurata, la API key viene inviata in entrambi i
+passaggi. LM Studio deve avere "Serve on Local Network" abilitato; un server
 llama.cpp deve ascoltare su `0.0.0.0`. Un URL non assoluto restituisce HTTP
 400; un endpoint non raggiungibile o non valido restituisce HTTP 502 con il
 dettaglio dell'errore. La verifica è limitata a dieci secondi.

@@ -1649,12 +1649,13 @@ type SemanticScopeInput = {
   limit?: number
 }
 
-type AiProvider = 'ollama' | 'lmstudio' | 'llamacpp'
+type AiProvider = 'ollama' | 'lmstudio' | 'llamacpp' | 'openai'
 
 const aiProviderDefaults: Record<AiProvider, string> = {
   ollama: 'http://host.docker.internal:11434',
   lmstudio: 'http://host.docker.internal:1234',
-  llamacpp: 'http://host.docker.internal:8080'
+  llamacpp: 'http://host.docker.internal:8080',
+  openai: 'https://api.openai.com'
 }
 
 const aiSetupSessionKey = 'reverse-code.ai-setup'
@@ -1666,6 +1667,7 @@ function readAiSetupSession(): { provider: AiProvider; url: string } {
     ) as { provider?: unknown; url?: unknown }
     const provider: AiProvider = parsed.provider === 'lmstudio'
       || parsed.provider === 'llamacpp'
+      || parsed.provider === 'openai'
       ? parsed.provider
       : 'ollama'
     return {
@@ -1879,6 +1881,7 @@ function PipelineRunner({
   const [output, setOutput] = useState('')
   const [aiProvider, setAiProvider] = useState<AiProvider>(savedAiSetup.provider)
   const [aiNodeUrl, setAiNodeUrl] = useState(savedAiSetup.url)
+  const [aiApiKey, setAiApiKey] = useState('')
   const [aiModels, setAiModels] = useState<string[]>([])
   const [aiModel, setAiModel] = useState('')
   const [aiModelsLoading, setAiModelsLoading] = useState(false)
@@ -2021,10 +2024,19 @@ function PipelineRunner({
     params.set('provider', aiProvider)
     params.set('aiNodeUrl', aiNodeUrl.trim())
     params.set('modelName', aiModel.trim())
+    if (aiProvider === 'openai' && !aiApiKey.trim()) {
+      setError('Inserire la API key per il provider remoto.')
+      return
+    }
     try {
       const response = await fetch(
         `/api/pipelines/semantic-extraction/jobs?${params}`,
-        { method: 'POST' }
+        {
+          method: 'POST',
+          headers: aiApiKey.trim()
+            ? { 'X-AI-API-Key': aiApiKey.trim() }
+            : undefined
+        }
       )
       const body = await response.json() as SemanticJob & { error?: string }
       if (!response.ok) {
@@ -2250,6 +2262,10 @@ function PipelineRunner({
       setError('Inserire URL Nodo AI prima di interrogare i modelli.')
       return
     }
+    if (aiProvider === 'openai' && !aiApiKey.trim()) {
+      setError('Inserire la API key per il provider remoto.')
+      return
+    }
     setAiModelsLoading(true)
     setError('')
     try {
@@ -2257,7 +2273,11 @@ function PipelineRunner({
         aiNodeUrl: aiNodeUrl.trim(),
         provider: aiProvider
       })
-      const response = await fetch(`/api/pipelines/semantic-models?${params}`)
+      const response = await fetch(`/api/pipelines/semantic-models?${params}`, {
+        headers: aiApiKey.trim()
+          ? { 'X-AI-API-Key': aiApiKey.trim() }
+          : undefined
+      })
       const payload = await response.text()
       if (!response.ok) {
         let message = payload
@@ -2360,7 +2380,7 @@ function PipelineRunner({
         <div className="panel-header">
           <div>
             <p className="eyebrow">SETUP AI</p>
-            <h2>Connessione al nodo AI locale</h2>
+            <h2>Connessione al provider AI</h2>
           </div>
           <span className="runner-count">
             {aiModels.length > 0 ? `${aiModels.length} modelli disponibili` : 'Nessun modello caricato'}
@@ -2370,7 +2390,7 @@ function PipelineRunner({
           <label>
             <TooltipLabel
               text="Provider AI"
-              description="Motore AI locale. Tutti i provider usano l'API OpenAI compatibile per l'inferenza."
+              description="Provider locale o remoto. Tutti i provider usano API OpenAI compatibili per l'inferenza."
             />
             <select
               value={aiProvider}
@@ -2390,7 +2410,27 @@ function PipelineRunner({
               <option value="ollama">Ollama</option>
               <option value="lmstudio">LM Studio</option>
               <option value="llamacpp">llama.cpp</option>
+              <option value="openai">OpenAI (remoto)</option>
             </select>
+          </label>
+          <label>
+            <TooltipLabel
+              text="API key"
+              description="Chiave Bearer per autenticare il provider remoto. Rimane in memoria per questa sessione e non viene salvata nel browser."
+            />
+            <input
+              type="password"
+              value={aiApiKey}
+              onChange={(event) => {
+                setAiApiKey(event.target.value)
+                setAiModels([])
+                setAiModel('')
+              }}
+              placeholder={aiProvider === 'openai' ? 'sk-…' : 'Opzionale'}
+              autoComplete="new-password"
+              disabled={running !== null}
+              required={aiProvider === 'openai'}
+            />
           </label>
           <label>
             <TooltipLabel

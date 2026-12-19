@@ -34,6 +34,14 @@ public class SemanticExtractionJobService {
             Path repository, Path outputDirectory, String aiNodeUrl,
             String provider, String modelName,
             SemanticExtractionScope scope) {
+        return start(repository, outputDirectory, aiNodeUrl, provider, modelName, "",
+                scope);
+    }
+
+    public Map<String, Object> start(
+            Path repository, Path outputDirectory, String aiNodeUrl,
+            String provider, String modelName, String apiKey,
+            SemanticExtractionScope scope) {
         Job active = current.get();
         if (active != null && active.isRunning()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -46,7 +54,8 @@ public class SemanticExtractionJobService {
             job.startedAt.set(Instant.now().toString());
             try {
                 SemanticExtractionSummary summary = new SemanticTriageAndCache(
-                        SemanticExtractionConfig.defaults(aiNodeUrl, provider, modelName))
+                        SemanticExtractionConfig.defaults(
+                                aiNodeUrl, provider, modelName, apiKey))
                         .extract(repository, outputDirectory, scope,
                                 job.cancelRequested, job.total::set,
                                 job.processed::set);

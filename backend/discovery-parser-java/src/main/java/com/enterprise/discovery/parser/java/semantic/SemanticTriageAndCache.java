@@ -573,7 +573,7 @@ public final class SemanticTriageAndCache {
         int attempt = 0;
         while (true) {
             attempt++;
-            HttpRequest request = HttpRequest.newBuilder(
+            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(
                             URI.create(AiNodeProvider.normalizeBaseUrl(config.aiNodeUrl())
                                     + "/v1/chat/completions"))
                     .timeout(config.timeout())
@@ -587,8 +587,11 @@ public final class SemanticTriageAndCache {
                                             Map.of("role", "user", "content", prompt)),
                                     "temperature", 0,
                                     "stream", false)),
-                            StandardCharsets.UTF_8))
-                    .build();
+                            StandardCharsets.UTF_8));
+            if (!config.apiKey().isBlank()) {
+                requestBuilder.header("Authorization", "Bearer " + config.apiKey());
+            }
+            HttpRequest request = requestBuilder.build();
             try {
                 HttpResponse<String> response =
                         httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -614,10 +617,13 @@ public final class SemanticTriageAndCache {
 
     private void validateNode() throws IOException, InterruptedException {
         URI endpoint = URI.create(config.provider().modelsEndpoint(config.aiNodeUrl()));
-        HttpRequest request = HttpRequest.newBuilder(endpoint)
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(10))
-                .GET()
-                .build();
+                .GET();
+        if (!config.apiKey().isBlank()) {
+            requestBuilder.header("Authorization", "Bearer " + config.apiKey());
+        }
+        HttpRequest request = requestBuilder.build();
         HttpClient validationClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
